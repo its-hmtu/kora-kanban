@@ -15,6 +15,11 @@ describe('slugify', () => {
     expect(slugify('Straße Øl Æble Łódź')).toBe('strasse-ol-aeble-lodz');
   });
 
+  it('applies compatibility decomposition before lowercasing', () => {
+    expect(slugify('№ 5')).toBe('no-5');
+    expect(slugify('Ⅻ ﬁle')).toBe('xii-file');
+  });
+
   it('falls back to "workspace" when nothing usable is left', () => {
     expect(slugify('看板')).toBe('workspace');
     expect(slugify('!!!')).toBe('workspace');

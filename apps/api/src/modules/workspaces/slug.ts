@@ -21,10 +21,11 @@ const trimDashes = (value: string) => value.replace(/^-+|-+$/g, '');
 
 /** URL-safe slug from a workspace name: lowercase `[a-z0-9-]`, at most 48 chars, never empty. */
 export function slugify(name: string): string {
+  // NFKD first: compatibility characters such as `№` or `ﬁ` decompose into letters to lowercase.
   const ascii = name
+    .normalize('NFKD')
     .toLowerCase()
     .replace(/[đðßæœøłþı]/g, (ch) => TRANSLITERATIONS[ch]!)
-    .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '');
   const slug = trimDashes(trimDashes(ascii.replace(/[^a-z0-9]+/g, '-')).slice(0, SLUG_MAX));
   return slug || FALLBACK;
