@@ -71,17 +71,33 @@ class BoomController {
   }
 }
 
+@Controller('api/v1/invitations')
+class InvitationProbeController {
+  @Get(':token')
+  preview() {
+    throw new Error('preview failed');
+  }
+  @Post(':token/accept')
+  accept() {
+    // An http-errors style client error (as body-parser throws), which the filter logs as a warning.
+    throw Object.assign(new Error('request entity too large'), { status: 413, expose: true });
+  }
+}
+
 describe('ApiExceptionFilter', () => {
   let app: NestExpressApplication;
   const errorLogs: unknown[][] = [];
+  const warnLogs: unknown[][] = [];
   const logger: LoggerService = {
     log: () => undefined,
-    warn: () => undefined,
+    warn: (...args: unknown[]) => void warnLogs.push(args),
     error: (...args: unknown[]) => void errorLogs.push(args),
   };
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [BoomController] }).compile();
+    const moduleRef = await Test.createTestingModule({
+      controllers: [BoomController, InvitationProbeController],
+    }).compile();
     app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
     app.useLogger(logger);
     app.useGlobalFilters(new ApiExceptionFilter());
@@ -141,6 +157,20 @@ describe('ApiExceptionFilter', () => {
     expect(errorLogs).toHaveLength(1);
     expect(String(errorLogs[0]?.[0])).toContain('hunter2');
     expect(String(errorLogs[0]?.[1])).toContain('at ');
+  });
+
+  it('masks invitation tokens in the logged URL (5xx and 4xx)', async () => {
+    errorLogs.length = 0;
+    warnLogs.length = 0;
+    await get('/api/v1/invitations/secret-invite-token?x=1').expect(500);
+    await request(app.getHttpServer())
+      .post('/api/v1/invitations/secret-invite-token/accept')
+      .expect(413);
+    expect(errorLogs).toHaveLength(1);
+    expect(warnLogs).toHaveLength(1);
+    expect(String(errorLogs[0]?.[0])).toContain('GET /api/v1/invitations/[REDACTED]?x=1');
+    expect(String(warnLogs[0]?.[0])).toContain('POST /api/v1/invitations/[REDACTED]/accept: 413');
+    expect(JSON.stringify([errorLogs, warnLogs])).not.toContain('secret-invite-token');
   });
 
   it('falls back to en for unsupported Accept-Language and honours supported tags', async () => {

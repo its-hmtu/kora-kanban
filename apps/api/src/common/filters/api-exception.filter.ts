@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ErrorCode, type ApiError } from '@kora/shared';
 import type { Request, Response } from 'express';
+import { redactUrl } from '../logging/redact-url';
 import { DomainError } from '../errors/domain-error';
 import { localizeMessage, resolveLocale } from '../i18n/messages';
 
@@ -58,10 +59,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
       // Only the status is forwarded; their messages are never exposed.
       status = exception.status ?? exception.statusCode ?? 500;
       code = STATUS_CODES[status] ?? ErrorCode.INTERNAL;
-      this.logger.warn(`${req.method} ${req.url}: ${status} ${exception.message}`);
+      this.logger.warn(`${req.method} ${redactUrl(req.url)}: ${status} ${exception.message}`);
     } else {
       const err = exception instanceof Error ? exception : new Error(String(exception));
-      this.logger.error(`${req.method} ${req.url}: ${err.message}`, err.stack);
+      this.logger.error(`${req.method} ${redactUrl(req.url)}: ${err.message}`, err.stack);
     }
 
     const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);

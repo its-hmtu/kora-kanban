@@ -14,6 +14,11 @@ class LogController {
     return { ok: true };
   }
 
+  @Get('invitations/:token')
+  invitation() {
+    return { ok: true };
+  }
+
   @Get('cookie')
   cookie(@Res({ passthrough: true }) res: Response) {
     res.cookie('sid', 'secret-session-id');
@@ -67,6 +72,13 @@ describe('structured logging', () => {
     await request(app.getHttpServer()).get('/log/cookie').expect(200);
     expect(lastLog().res.headers['set-cookie']).toBe('[Redacted]');
     expect(lines.join('')).not.toContain('secret-session-id');
+  });
+
+  it('masks invitation tokens in the logged request URL', async () => {
+    await request(app.getHttpServer()).get('/log/invitations/secret-invite-token?a=b').expect(200);
+    expect(lastLog().req.url).toBe('/log/invitations/[REDACTED]?a=b');
+    expect(lastLog().req.params).toBeUndefined();
+    expect(lines.join('')).not.toContain('secret-invite-token');
   });
 
   it('is silent in the test environment', () => {
