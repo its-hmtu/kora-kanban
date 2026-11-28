@@ -81,6 +81,16 @@ describe('structured logging', () => {
     expect(lines.join('')).not.toContain('secret-invite-token');
   });
 
+  it('masks invitation tokens in a mixed-case URL and in the Referer header', async () => {
+    await request(app.getHttpServer())
+      .get('/log/INVITATIONS/secret-invite-upper')
+      .set('Referer', 'http://localhost:5173/invite/secret-invite-referer?x=1')
+      .expect(200);
+    expect(lastLog().req.url).toBe('/log/INVITATIONS/[REDACTED]');
+    expect(lastLog().req.headers.referer).toBe('http://localhost:5173/invite/[REDACTED]?x=1');
+    expect(lines.join('')).not.toMatch(/secret-invite-(upper|referer)/);
+  });
+
   it('is silent in the test environment', () => {
     expect(buildLoggerParams('test').pinoHttp).toMatchObject({ level: 'silent' });
   });
