@@ -3,12 +3,11 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ErrorCode } from '@kora/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ResourceAccessRegistry } from '../../src/common/access/resource-access.registry';
 import { CurrentUser } from '../../src/common/decorators/current-user.decorator';
 import { RequirePermission } from '../../src/common/decorators/require-permission.decorator';
 import { AuthThrottle } from '../../src/infra/throttler/use-throttler.decorator';
 import type { AuthUser } from '../../src/modules/auth/auth.types';
-import { createUser } from '../setup/factories';
+import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, resetDb } from '../setup/test-app';
 
 @Controller('probe')
@@ -36,7 +35,6 @@ class ProbeController {
   }
 }
 
-const OWNED_WORKSPACE = '01960000-0000-7000-8000-000000000001';
 const OTHER_WORKSPACE = '01960000-0000-7000-8000-000000000000';
 const errorCode = (res: request.Response): unknown =>
   (res.body as { error: { code: string } }).error.code;
@@ -45,9 +43,6 @@ let app: NestExpressApplication;
 
 beforeAll(async () => {
   app = await createTestApp({ controllers: [ProbeController] });
-  app
-    .get(ResourceAccessRegistry)
-    .register('workspace', (id) => (id === OWNED_WORKSPACE ? { workspaceRole: 'OWNER' } : null));
 });
 
 beforeEach(resetDb);
@@ -83,8 +78,11 @@ describe('AppModule global guards (SessionAuth → Csrf → Permission) + filter
   });
 
   it('enforces @RequirePermission after auth and CSRF pass', async () => {
-    const agent = await agentFor(await createUser());
-    await agent.post(`/api/v1/probe/workspaces/${OWNED_WORKSPACE}`).expect(201);
+    const user = await createUser();
+    const workspace = await createWorkspace({ createdById: user.id });
+    await addMember(workspace.id, user.id, 'OWNER');
+    const agent = await agentFor(user);
+    await agent.post(`/api/v1/probe/workspaces/${workspace.id}`).expect(201);
     const res = await agent.post(`/api/v1/probe/workspaces/${OTHER_WORKSPACE}`);
     expect(res.status).toBe(404);
     expect(errorCode(res)).toBe(ErrorCode.NOT_FOUND);

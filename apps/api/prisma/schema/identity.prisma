@@ -36,6 +36,11 @@ model User {
   sessions           Session[]
   oauthAccounts      OAuthAccount[]
   verificationTokens VerificationToken[]
+
+  createdWorkspaces   Workspace[]       @relation("WorkspaceCreatedBy")
+  workspaceMembers    WorkspaceMember[]
+  sentInvitations     Invitation[]      @relation("InvitationInvitedBy")
+  acceptedInvitations Invitation[]      @relation("InvitationAcceptedBy")
 }
 
 model Session {

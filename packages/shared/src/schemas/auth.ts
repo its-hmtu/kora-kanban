@@ -7,7 +7,7 @@ const PASSWORD_MAX = 200;
 /** `.invalid` is reserved (RFC 2606); the API uses it for the placeholder email of deleted accounts. */
 export const isReservedEmail = (value: string): boolean => /\.invalid$/i.test(value);
 
-const email = z
+export const emailSchema = z
   .string()
   .trim()
   .toLowerCase()
@@ -37,7 +37,7 @@ const isSupportedTimeZone = (value: string): boolean => {
 };
 
 export const registerSchema = z.object({
-  email,
+  email: emailSchema,
   password: newPassword,
   name,
 });
@@ -45,7 +45,7 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 
 /** The password minimum is deliberately not enforced at sign-in. */
 export const loginSchema = z.object({
-  email,
+  email: emailSchema,
   password: z.string().min(1).max(PASSWORD_MAX),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
@@ -53,7 +53,7 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export const verifyEmailSchema = z.object({ token: z.string().min(1).max(128) });
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 
-export const forgotSchema = z.object({ email });
+export const forgotSchema = z.object({ email: emailSchema });
 export type ForgotInput = z.infer<typeof forgotSchema>;
 
 export const resetSchema = z.object({

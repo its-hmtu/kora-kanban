@@ -1,0 +1,64 @@
+// Workspaces, members and invitations (data-model.md §2).
+// `Workspace.name` (1-80 chars) is enforced by a CHECK constraint added by hand in the `workspaces`
+// migration (Prisma cannot express CHECK constraints). Users are soft-deleted, so the
+// Workspace.createdById / Invitation.invitedById / acceptedById FKs keep the default Restrict.
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+model Workspace {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String
+  slug        String   @unique
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  createdBy   User              @relation("WorkspaceCreatedBy", fields: [createdById], references: [id])
+  members     WorkspaceMember[]
+  invitations Invitation[]
+}
+
+model WorkspaceMember {
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  role        WorkspaceRole
+  joinedAt    DateTime      @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  workspaceId  String           @db.Uuid
+  /// null = link invite
+  email        String?          @db.Citext
+  role         WorkspaceRole
+  tokenHash    String           @unique
+  invitedById  String           @db.Uuid
+  expiresAt    DateTime         @db.Timestamptz(3)
+  status       InvitationStatus @default(PENDING)
+  acceptedById String?          @db.Uuid
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy  User      @relation("InvitationInvitedBy", fields: [invitedById], references: [id])
+  acceptedBy User?     @relation("InvitationAcceptedBy", fields: [acceptedById], references: [id])
+
+  @@index([workspaceId, status])
+}
