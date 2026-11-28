@@ -1,0 +1,183 @@
+import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  ErrorCode,
+  type CreateWorkspaceInput,
+  type DeleteWorkspaceInput,
+  type UpdateWorkspaceInput,
+  type WorkspaceDetail,
+  type WorkspaceRole,
+  type WorkspaceSummary,
+} from '@kora/shared';
+import { DomainError } from '../../common/errors/domain-error';
+import { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../../infra/prisma/prisma.service';
+import { slugify, withSlugSuffix } from './slug';
+import {
+  WORKSPACE_ACCESS_CHANGED_EVENT,
+  WorkspaceAccessChangedEvent,
+} from './workspace-access-changed.event';
+
+/** Attempts with a random suffix after the plain slug is taken. */
+const SLUG_SUFFIX_ATTEMPTS = 5;
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name);
+
+const notFound = () => new DomainError(ErrorCode.NOT_FOUND, 404);
+
+interface DetailRow {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: Date;
+  _count: { members: number };
+}
+const DETAIL_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  createdAt: true,
+  _count: { select: { members: true } },
+} satisfies Prisma.WorkspaceSelect;
+
+const toDetail = (ws: DetailRow, role: WorkspaceRole): WorkspaceDetail => ({
+  id: ws.id,
+  name: ws.name,
+  slug: ws.slug,
+  role,
+  createdAt: ws.createdAt.toISOString(),
+  memberCount: ws._count.members,
+});
+
+/** Workspaces (contracts/rest-api.md "Workspaces & members", `/workspaces[/:wid]` rows). */
+@Injectable()
+export class WorkspacesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventEmitter2,
+  ) {}
+
+  /** The user's workspaces with their role, sorted by name. */
+  async listForUser(userId: string): Promise<WorkspaceSummary[]> {
+    const rows = await this.prisma.client.workspaceMember.findMany({
+      where: { userId },
+      select: { role: true, workspace: { select: { id: true, name: true, slug: true } } },
+    });
+    return rows.map(({ role, workspace }) => ({ ...workspace, role })).sort(byName);
+  }
+
+  /**
+   * Creates the workspace with the caller as its OWNER (one nested write, so one transaction).
+   * The slug comes from the name; when taken, a random suffix is added and the insert retried.
+   */
+  async create(userId: string, { name }: CreateWorkspaceInput): Promise<WorkspaceDetail> {
+    const base = slugify(name);
+    for (let attempt = 0; ; attempt++) {
+      const slug = attempt === 0 ? base : withSlugSuffix(base);
+      try {
+        const ws = await this.prisma.client.workspace.create({
+          data: { name, slug, createdById: userId, members: { create: { userId, role: 'OWNER' } } },
+          select: DETAIL_SELECT,
+        });
+        return toDetail(ws, 'OWNER');
+      } catch (error) {
+        if (!isUniqueViolation(error) || attempt >= SLUG_SUFFIX_ATTEMPTS) throw error;
+      }
+    }
+  }
+
+  /** The workspace as the member `userId` sees it; 404 when not a member. */
+  async get(workspaceId: string, userId: string): Promise<WorkspaceDetail> {
+    const member = await this.prisma.client.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { role: true, workspace: { select: DETAIL_SELECT } },
+    });
+    if (!member) throw notFound();
+    return toDetail(member.workspace, member.role);
+  }
+
+  /** Renames the workspace; the slug never changes. */
+  async rename(
+    workspaceId: string,
+    userId: string,
+    { name }: UpdateWorkspaceInput,
+  ): Promise<WorkspaceDetail> {
+    const { count } = await this.prisma.client.workspace.updateMany({
+      where: { id: workspaceId },
+      data: { name },
+    });
+    if (count !== 1) throw notFound();
+    return this.get(workspaceId, userId);
+  }
+
+  /**
+   * Hard delete (memberships, invitations and everything below cascade) once `confirm` equals the
+   * current name exactly. The workspace row is locked first, so no member can join in between;
+   * after commit every former member gets a `WorkspaceAccessChangedEvent`.
+   */
+  async delete(workspaceId: string, { confirm }: DeleteWorkspaceInput): Promise<void> {
+    const removed = await this.prisma.client.$transaction(async (tx) => {
+      const [ws] = await tx.$queryRaw<{ name: string }[]>`
+        SELECT "name" FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR UPDATE`;
+      if (!ws) throw notFound();
+      if (ws.name !== confirm) {
+        throw new DomainError(ErrorCode.VALIDATION, 422, {
+          fieldErrors: { confirm: ['CONFIRM_MISMATCH'] },
+        });
+      }
+      const members = await tx.workspaceMember.findMany({
+        where: { workspaceId },
+        select: { userId: true },
+      });
+      await tx.workspace.delete({ where: { id: workspaceId } });
+      return members;
+    });
+    for (const { userId } of removed) {
+      this.events.emit(
+        WORKSPACE_ACCESS_CHANGED_EVENT,
+        new WorkspaceAccessChangedEvent({ workspaceId, userId }),
+      );
+    }
+  }
+
+  /**
+   * Inside the caller's transaction: locks (`FOR UPDATE`, in a fixed order) every OWNER membership
+   * row of each workspace `userId` owns, then returns those workspaces where no other Owner with an
+   * active (not deleted) account remains, sorted by name. Anything that removes or downgrades an
+   * Owner must take the same locks before counting Owners, so two such changes cannot both pass.
+   */
+  async lockSoleOwnedWorkspaces(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<{ id: string; name: string }[]> {
+    await tx.$queryRaw`
+      SELECT 1 FROM "WorkspaceMember"
+      WHERE "role" = 'OWNER' AND "workspaceId" IN (
+        SELECT "workspaceId" FROM "WorkspaceMember"
+        WHERE "userId" = ${userId}::uuid AND "role" = 'OWNER')
+      ORDER BY "workspaceId", "userId"
+      FOR UPDATE`;
+    // New statements: they see whatever the transactions we waited for committed.
+    const owned = await tx.workspaceMember.findMany({
+      where: { userId, role: 'OWNER' },
+      select: { workspace: { select: { id: true, name: true } } },
+    });
+    const covered = await tx.workspaceMember.findMany({
+      where: {
+        workspaceId: { in: owned.map((o) => o.workspace.id) },
+        role: 'OWNER',
+        userId: { not: userId },
+        user: { deletedAt: null },
+      },
+      select: { workspaceId: true },
+    });
+    const coveredIds = new Set(covered.map((c) => c.workspaceId));
+    return owned
+      .map((o) => o.workspace)
+      .filter((ws) => !coveredIds.has(ws.id))
+      .sort(byName);
+  }
+}

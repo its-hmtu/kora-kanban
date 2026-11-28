@@ -15,7 +15,7 @@ import {
   SessionRevokedEvent,
 } from '../../src/modules/auth/session-revoked.event';
 import { CLOCK, type Clock } from '../../src/modules/auth/session.service';
-import { createUser } from '../setup/factories';
+import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
 /** Echoes `req.user` as the session guard resolved it (shows what later requests see). */
@@ -140,6 +140,21 @@ describe('GET /me', () => {
       workspaces: [],
     });
     expect(JSON.stringify(res.body)).not.toContain('argon2');
+  });
+
+  it('lists my workspaces with my role, sorted by name', async () => {
+    const user = await createUser();
+    const zeta = await createWorkspace({ name: 'Zeta' });
+    const acme = await createWorkspace({ name: 'acme' });
+    await addMember(zeta.id, user.id, 'OWNER');
+    await addMember(acme.id, user.id, 'VIEWER');
+    await createWorkspace({ name: 'Not mine' });
+
+    const res = await (await agentFor(user)).get(`${API}/me`).expect(200);
+    expect(res.body.workspaces).toEqual([
+      { id: acme.id, name: 'acme', slug: acme.slug, role: 'VIEWER' },
+      { id: zeta.id, name: 'Zeta', slug: zeta.slug, role: 'OWNER' },
+    ]);
   });
 
   it('reports hasPassword false for an OAuth-only user', async () => {

@@ -1,5 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
+import { ErrorCode } from '@kora/shared';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
   AlertDialog,
@@ -14,8 +16,20 @@ import {
 import { Button } from '@/components/ui/button';
 import { useDeleteAccount, useLogoutAll } from '@/features/auth/api';
 import { failureMessage } from '@/features/auth/form-errors';
+import { ApiError } from '@/lib/api-client';
 
 type Action = 'signOutAll' | 'delete';
+
+/** `DELETE /me` 409 LAST_OWNER names the workspaces the user is the only Owner of. */
+function errorMessage(err: unknown, t: TFunction): string {
+  if (err instanceof ApiError && err.code === ErrorCode.LAST_OWNER) {
+    const workspaces = (err.details as { workspaces?: { name: string }[] } | undefined)?.workspaces;
+    return t('settings:account.delete.lastOwner', {
+      workspaces: (workspaces ?? []).map((w) => w.name),
+    });
+  }
+  return failureMessage(err, t);
+}
 
 /** A destructive action behind a confirm dialog; goes to /login once the server accepts it. */
 function ConfirmAction({
@@ -40,7 +54,7 @@ function ConfirmAction({
       await run();
       await navigate({ to: '/login' });
     } catch (err) {
-      setError(failureMessage(err, t));
+      setError(errorMessage(err, t));
       setPending(false);
     }
   };

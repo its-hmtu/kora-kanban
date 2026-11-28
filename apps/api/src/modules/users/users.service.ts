@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, type ChangePasswordInput, type Locale, type UpdateMeInput } from '@kora/shared';
+import {
+  ErrorCode,
+  type ChangePasswordInput,
+  type Locale,
+  type UpdateMeInput,
+  type WorkspaceSummary,
+} from '@kora/shared';
 import type { Request, Response } from 'express';
 import { DomainError } from '../../common/errors/domain-error';
 import type { Locale as DbLocale, OAuthProvider, Prisma } from '../../generated/prisma/client';
@@ -8,6 +14,7 @@ import { AuthService } from '../auth/auth.service';
 import { AUTH_USER_SELECT } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { CLOCK, SessionService, type Clock } from '../auth/session.service';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 
 const ME_SELECT = {
   ...AUTH_USER_SELECT,
@@ -15,7 +22,7 @@ const ME_SELECT = {
   passwordHash: true,
 } satisfies Prisma.UserSelect;
 
-/** `GET /me` body. `workspaces` stays empty until US2. */
+/** `GET /me` body; `workspaces` are the user's memberships sorted by name. */
 export interface MeResponse {
   user: {
     id: string;
@@ -29,7 +36,7 @@ export interface MeResponse {
     hasPassword: boolean;
   };
   providers: OAuthProvider[];
-  workspaces: never[];
+  workspaces: WorkspaceSummary[];
 }
 
 const currentPasswordError = (code: 'PASSWORD_INCORRECT' | 'PASSWORD_NOT_SET') =>
@@ -47,11 +54,12 @@ export class UsersService {
     private readonly auth: AuthService,
     private readonly passwords: PasswordService,
     private readonly sessions: SessionService,
+    private readonly workspaces: WorkspacesService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   async getMe(userId: string): Promise<MeResponse> {
-    const [user, accounts] = await Promise.all([
+    const [user, accounts, workspaces] = await Promise.all([
       this.prisma.client.user.findFirstOrThrow({
         where: { id: userId, deletedAt: null },
         select: ME_SELECT,
@@ -60,12 +68,13 @@ export class UsersService {
         where: { userId },
         select: { provider: true },
       }),
+      this.workspaces.listForUser(userId),
     ]);
     const { passwordHash, locale, ...profile } = user;
     return {
       user: { ...profile, locale: fromDbLocale(locale), hasPassword: passwordHash !== null },
       providers: [...new Set(accounts.map((a) => a.provider))].sort(),
-      workspaces: [],
+      workspaces,
     };
   }
 
@@ -116,10 +125,18 @@ export class UsersService {
    * to an unroutable placeholder, drops the password, verification state, linked OAuth accounts
    * and unused tokens, so the address (or provider account) can sign up again as a new user.
    * Then revokes every session and clears the cookies.
+   *
+   * Blocked with 409 LAST_OWNER (details `{ workspaces: [{id, name}] }`) while the user is the only
+   * active Owner of a workspace. The check holds row locks on the Owner memberships in the same
+   * transaction as the scrub, so a concurrent Owner removal (or a co-Owner deleting their account)
+   * cannot leave a workspace without an Owner.
    */
   async deleteMe(userId: string, res: Response): Promise<void> {
-    // TODO(US2): block when the user is the sole Owner of a workspace.
     await this.prisma.client.$transaction(async (tx) => {
+      const soleOwned = await this.workspaces.lockSoleOwnedWorkspaces(tx, userId);
+      if (soleOwned.length) {
+        throw new DomainError(ErrorCode.LAST_OWNER, 409, { workspaces: soleOwned });
+      }
       await tx.user.update({
         where: { id: userId, deletedAt: null },
         data: {

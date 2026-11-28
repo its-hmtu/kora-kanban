@@ -54,7 +54,8 @@
       "button": "Delete account",
       "title": "Delete your account?",
       "description": "This permanently removes your account. This cannot be undone.",
-      "confirm": "Delete my account"
+      "confirm": "Delete my account",
+      "lastOwner": "You are the only owner of {{workspaces, list}}. Add another owner or delete these workspaces first."
     },
     "cancel": "Cancel",
     "working": "Working..."

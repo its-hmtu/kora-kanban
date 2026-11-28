@@ -210,6 +210,28 @@ describe('profile settings page', () => {
     expect(calls(fetchMock, 'DELETE', '/me')).toHaveLength(1);
   });
 
+  it('lists the workspaces that block deletion when the user is their sole Owner', async () => {
+    serve(base, (path, init) =>
+      path === '/me' && init.method === 'DELETE'
+        ? apiError(409, 'LAST_OWNER', {
+            workspaces: [
+              { id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a01', name: 'Acme' },
+              { id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a02', name: 'Beta' },
+            ],
+          })
+        : undefined,
+    );
+    const router = renderAt('/settings/profile');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete my account' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'You are the only owner of Acme and Beta. Add another owner or delete these workspaces first.',
+    );
+    expect(router.state.location.pathname).toBe('/settings/profile');
+  });
+
   it('keeps the dialog open and shows an error when deleting fails', async () => {
     serve(base, (path, init) =>
       path === '/me' && init.method === 'DELETE' ? apiError(500, 'INTERNAL') : undefined,

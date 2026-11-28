@@ -1,4 +1,4 @@
-import type { Locale } from '@kora/shared';
+import type { Locale, WorkspaceSummary } from '@kora/shared';
 import { apiFetch } from './api-client';
 
 /** The signed-in user's profile in `GET /me`. Never contains secrets. */
@@ -16,11 +16,11 @@ export interface MeUser {
   hasPassword: boolean;
 }
 
-/** `GET /me` (and `PATCH /me`) response. `workspaces` is filled in by US2. */
+/** `GET /me` (and `PATCH /me`) response. `workspaces`: the user's memberships, sorted by name. */
 export interface Me {
   user: MeUser;
   providers: ('google' | 'github')[];
-  workspaces: never[];
+  workspaces: WorkspaceSummary[];
 }
 
 export const meQueryKey = ['me'] as const;
