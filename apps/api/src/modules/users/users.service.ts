@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   ErrorCode,
   type ChangePasswordInput,
@@ -14,6 +15,10 @@ import { AuthService } from '../auth/auth.service';
 import { AUTH_USER_SELECT } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { CLOCK, SessionService, type Clock } from '../auth/session.service';
+import {
+  WORKSPACE_ACCESS_CHANGED_EVENT,
+  WorkspaceAccessChangedEvent,
+} from '../workspaces/workspace-access-changed.event';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 
 const ME_SELECT = {
@@ -55,6 +60,7 @@ export class UsersService {
     private readonly passwords: PasswordService,
     private readonly sessions: SessionService,
     private readonly workspaces: WorkspacesService,
+    private readonly events: EventEmitter2,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -122,17 +128,19 @@ export class UsersService {
 
   /**
    * Soft delete that frees the email: in one transaction marks the user deleted, scrubs the email
-   * to an unroutable placeholder, drops the password, verification state, linked OAuth accounts
-   * and unused tokens, so the address (or provider account) can sign up again as a new user.
-   * Then revokes every session and clears the cookies.
+   * to an unroutable placeholder, drops the password, verification state, linked OAuth accounts,
+   * unused tokens and every workspace membership, so the address (or provider account) can sign up
+   * again as a new user. Then revokes every session and clears the cookies, and emits a
+   * `WorkspaceAccessChangedEvent` for each workspace the user left.
    *
    * Blocked with 409 LAST_OWNER (details `{ workspaces: [{id, name}] }`) while the user is the only
-   * active Owner of a workspace. The check holds row locks on the Owner memberships in the same
-   * transaction as the scrub, so a concurrent Owner removal (or a co-Owner deleting their account)
-   * cannot leave a workspace without an Owner.
+   * active Owner of a workspace. The check holds the member lock protocol's row locks (see
+   * `WorkspacesService.lockSoleOwnedWorkspaces`) in the same transaction as the scrub, so a
+   * concurrent Owner removal or downgrade (or a co-Owner deleting their account) cannot leave a
+   * workspace without an Owner.
    */
   async deleteMe(userId: string, res: Response): Promise<void> {
-    await this.prisma.client.$transaction(async (tx) => {
+    const left = await this.prisma.client.$transaction(async (tx) => {
       const soleOwned = await this.workspaces.lockSoleOwnedWorkspaces(tx, userId);
       if (soleOwned.length) {
         throw new DomainError(ErrorCode.LAST_OWNER, 409, { workspaces: soleOwned });
@@ -148,7 +156,16 @@ export class UsersService {
       });
       await tx.oAuthAccount.deleteMany({ where: { userId } });
       await tx.verificationToken.deleteMany({ where: { userId, usedAt: null } });
+      // TODO(US3): delete the user's BoardMember rows.
+      return tx.$queryRaw<{ workspaceId: string }[]>`
+        DELETE FROM "WorkspaceMember" WHERE "userId" = ${userId}::uuid RETURNING "workspaceId"`;
     });
     await this.auth.logoutAll(userId, res);
+    for (const { workspaceId } of left) {
+      this.events.emit(
+        WORKSPACE_ACCESS_CHANGED_EVENT,
+        new WorkspaceAccessChangedEvent({ workspaceId, userId }),
+      );
+    }
   }
 }

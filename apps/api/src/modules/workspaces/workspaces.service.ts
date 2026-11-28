@@ -12,6 +12,7 @@ import {
 import { DomainError } from '../../common/errors/domain-error';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { hasOtherActiveOwner, withActive, type LockedMemberRow } from './member-locks';
 import { slugify, withSlugSuffix } from './slug';
 import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
@@ -115,8 +116,10 @@ export class WorkspacesService {
 
   /**
    * Hard delete (memberships, invitations and everything below cascade) once `confirm` equals the
-   * current name exactly. The workspace row is locked first, so no member can join in between;
-   * after commit every former member gets a `WorkspaceAccessChangedEvent`.
+   * current name exactly. Follows the member lock protocol (see `member-locks.ts`): the
+   * workspace row first, so no member can join in between, then every member row in `userId`
+   * order before the cascade, so it cannot deadlock with `DELETE /me` or a member change. After
+   * commit every former member gets a `WorkspaceAccessChangedEvent`.
    */
   async delete(workspaceId: string, { confirm }: DeleteWorkspaceInput): Promise<void> {
     const removed = await this.prisma.client.$transaction(async (tx) => {
@@ -128,10 +131,10 @@ export class WorkspacesService {
           fieldErrors: { confirm: ['CONFIRM_MISMATCH'] },
         });
       }
-      const members = await tx.workspaceMember.findMany({
-        where: { workspaceId },
-        select: { userId: true },
-      });
+      const members = await tx.$queryRaw<{ userId: string }[]>`
+        SELECT "userId" FROM "WorkspaceMember" WHERE "workspaceId" = ${workspaceId}::uuid
+        ORDER BY "userId"
+        FOR UPDATE`;
       await tx.workspace.delete({ where: { id: workspaceId } });
       return members;
     });
@@ -144,40 +147,33 @@ export class WorkspacesService {
   }
 
   /**
-   * Inside the caller's transaction: locks (`FOR UPDATE`, in a fixed order) every OWNER membership
-   * row of each workspace `userId` owns, then returns those workspaces where no other Owner with an
-   * active (not deleted) account remains, sorted by name. Anything that removes or downgrades an
-   * Owner must take the same locks before counting Owners, so two such changes cannot both pass.
+   * Inside the caller's transaction: locks every membership row of `userId` plus every OWNER row
+   * of those workspaces (the member lock protocol, see `member-locks.ts`), then returns the
+   * workspaces where `userId` is an Owner and no other Owner with an active (not deleted) account
+   * remains, sorted by name. The user's own rows are locked whatever their role, so a promotion
+   * that commits while this waits is seen, and the workspace's other Owners are locked with it.
    */
   async lockSoleOwnedWorkspaces(
     tx: Prisma.TransactionClient,
     userId: string,
   ): Promise<{ id: string; name: string }[]> {
-    await tx.$queryRaw`
-      SELECT 1 FROM "WorkspaceMember"
-      WHERE "role" = 'OWNER' AND "workspaceId" IN (
-        SELECT "workspaceId" FROM "WorkspaceMember"
-        WHERE "userId" = ${userId}::uuid AND "role" = 'OWNER')
+    const rows = await tx.$queryRaw<LockedMemberRow[]>`
+      SELECT "workspaceId", "userId", "role"::text AS "role" FROM "WorkspaceMember"
+      WHERE ("role" = 'OWNER' OR "userId" = ${userId}::uuid)
+        AND "workspaceId" IN (
+          SELECT "workspaceId" FROM "WorkspaceMember" WHERE "userId" = ${userId}::uuid)
       ORDER BY "workspaceId", "userId"
       FOR UPDATE`;
-    // New statements: they see whatever the transactions we waited for committed.
-    const owned = await tx.workspaceMember.findMany({
-      where: { userId, role: 'OWNER' },
-      select: { workspace: { select: { id: true, name: true } } },
+    const locked = await withActive(tx, rows);
+    const owned = locked.filter((m) => m.userId === userId && m.role === 'OWNER');
+    const soleOwned = owned
+      .filter((own) => !hasOtherActiveOwner(locked, own.workspaceId, userId))
+      .map((own) => own.workspaceId);
+    if (!soleOwned.length) return [];
+    const workspaces = await tx.workspace.findMany({
+      where: { id: { in: soleOwned } },
+      select: { id: true, name: true },
     });
-    const covered = await tx.workspaceMember.findMany({
-      where: {
-        workspaceId: { in: owned.map((o) => o.workspace.id) },
-        role: 'OWNER',
-        userId: { not: userId },
-        user: { deletedAt: null },
-      },
-      select: { workspaceId: true },
-    });
-    const coveredIds = new Set(covered.map((c) => c.workspaceId));
-    return owned
-      .map((o) => o.workspace)
-      .filter((ws) => !coveredIds.has(ws.id))
-      .sort(byName);
+    return workspaces.sort(byName);
   }
 }
