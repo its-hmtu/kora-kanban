@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isReservedEmail } from '@kora/shared';
 import { generateCodeVerifier, generateState } from 'arctic';
 import type { CookieOptions, Request, Response } from 'express';
@@ -7,6 +8,11 @@ import type { Env } from '../../../infra/config/env';
 import { CryptoService } from '../../../infra/crypto/crypto.service';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { Prisma } from '../../../generated/prisma/client';
+import { removeAllWorkspaceAccess } from '../../workspaces/remove-all-workspace-access';
+import {
+  WORKSPACE_ACCESS_CHANGED_EVENT,
+  type WorkspaceAccessChangedEvent,
+} from '../../workspaces/workspace-access-changed.event';
 import { AuthService } from '../auth.service';
 import { CLOCK, SessionService, type Clock } from '../session.service';
 import {
@@ -52,6 +58,7 @@ export class OAuthService {
     private readonly auth: AuthService,
     private readonly sessions: SessionService,
     private readonly crypto: CryptoService,
+    private readonly events: EventEmitter2,
     @Inject(APP_CONFIG) private readonly config: Env,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -154,8 +161,9 @@ export class OAuthService {
   /**
    * In order: an existing link signs in (whatever the email flag says now); otherwise only a
    * provider-verified email is trusted, to link an existing account (FR-003) or create one. An
-   * unverified existing account is taken over (pre-account-takeover defence): its password and
-   * sessions — possibly an attacker's — are dropped.
+   * unverified existing account is taken over (pre-account-takeover defence): its password,
+   * sessions and workspace access (`removeAllWorkspaceAccess`) — possibly an attacker's — are
+   * dropped.
    */
   private async resolveUserOnce(
     provider: OAuthProvider,
@@ -163,6 +171,7 @@ export class OAuthService {
   ): Promise<Resolution> {
     const now = this.clock.now();
     let afterCommit: (() => Promise<void>) | undefined;
+    let accessChanges: WorkspaceAccessChangedEvent[] = [];
     const result = await this.prisma.client.$transaction(async (tx): Promise<Resolution> => {
       const linked = await tx.oAuthAccount.findUnique({
         where: {
@@ -191,6 +200,10 @@ export class OAuthService {
       });
       if (existing?.deletedAt) return { error: 'oauth_failed' };
       if (existing) {
+        if (!existing.emailVerifiedAt) {
+          // First: it locks workspace rows, which must come before any lock on the user row.
+          accessChanges = await removeAllWorkspaceAccess(tx, existing.id);
+        }
         await tx.oAuthAccount.create({ data: { ...account, userId: existing.id } });
         if (!existing.emailVerifiedAt) {
           await tx.user.update({
@@ -213,6 +226,7 @@ export class OAuthService {
       });
       return { userId: user.id };
     });
+    for (const event of accessChanges) this.events.emit(WORKSPACE_ACCESS_CHANGED_EVENT, event);
     await afterCommit?.();
     return result;
   }

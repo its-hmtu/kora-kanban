@@ -15,7 +15,13 @@ import {
   type OAuthProvider,
 } from '../../src/modules/auth/oauth/oauth-provider.client';
 import { CLOCK, type Clock } from '../../src/modules/auth/session.service';
-import { createUser } from '../setup/factories';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  WORKSPACE_ACCESS_CHANGED_EVENT,
+  WorkspaceAccessChangedEvent,
+} from '../../src/modules/workspaces/workspace-access-changed.event';
+import { waitForLockWaiter } from '../setup/db-locks';
+import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
 /** A signed-in-only probe: 200 with the user id, or 401 when the session is not valid. */
@@ -531,5 +537,201 @@ describe('GET /auth/oauth/:provider/callback — rejected flows', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe(`${appUrl}/login?error=oauth_failed`);
     expect(await prisma.client.user.count()).toBe(0);
+  });
+});
+
+describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's workspace access", () => {
+  function captureAccessChanges(): { events: WorkspaceAccessChangedEvent[]; stop: () => void } {
+    const events: WorkspaceAccessChangedEvent[] = [];
+    const listener = (event: WorkspaceAccessChangedEvent) => events.push(event);
+    const emitter = app.get(EventEmitter2);
+    emitter.on(WORKSPACE_ACCESS_CHANGED_EVENT, listener);
+    return { events, stop: () => emitter.off(WORKSPACE_ACCESS_CHANGED_EVENT, listener) };
+  }
+
+  const byKey = (a: WorkspaceAccessChangedEvent, b: WorkspaceAccessChangedEvent) =>
+    `${a.workspaceId}${a.userId}`.localeCompare(`${b.workspaceId}${b.userId}`);
+
+  const activeOwners = (workspaceId: string) =>
+    prisma.client.workspaceMember.count({
+      where: { workspaceId, role: 'OWNER', user: { deletedAt: null } },
+    });
+
+  /** The squatter (unverified, victim's email) with a sole-owned workspace that has a 2nd account as ADMIN. */
+  async function squatterSetup() {
+    const squatter = await createUser({ emailVerifiedAt: null, passwordHash: 'attacker-hash' });
+    const squatterAgent = await agentFor(squatter);
+    const created = await squatterAgent.post(`${API}/workspaces`).send({ name: 'Squat' });
+    expect(created.status).toBe(201);
+    const squat = created.body as { id: string };
+    const accomplice = await createUser();
+    await addMember(squat.id, accomplice.id, 'ADMIN');
+    return { squatter, squatterAgent, squat, accomplice };
+  }
+
+  it('deletes sole-owned workspaces, removes every other membership and revokes sent invites', async () => {
+    const { squatter, squatterAgent, squat, accomplice } = await squatterSetup();
+    // Joined someone else's workspace and invited from there.
+    const otherOwner = await createUser();
+    const other = await createWorkspace({ createdById: otherOwner.id });
+    await addMember(other.id, otherOwner.id, 'OWNER');
+    await addMember(other.id, squatter.id, 'ADMIN');
+    const sent = await squatterAgent
+      .post(`${API}/workspaces/${other.id}/invitations`)
+      .send({ role: 'MEMBER' });
+    expect(sent.status).toBe(201);
+    const invite = (sent.body as { invitation: { id: string } }).invitation;
+    // Co-owned with an active Owner: only the membership goes.
+    const coOwner = await createUser();
+    const shared = await createWorkspace({ createdById: coOwner.id });
+    await addMember(shared.id, coOwner.id, 'OWNER');
+    await addMember(shared.id, squatter.id, 'OWNER');
+    // An invite someone else sent stays.
+    const othersInvite = await (
+      await agentFor(otherOwner)
+    )
+      .post(`${API}/workspaces/${other.id}/invitations`)
+      .send({ role: 'VIEWER' });
+    expect(othersInvite.status).toBe(201);
+
+    const { events, stop } = captureAccessChanges();
+    let agent: request.Agent;
+    try {
+      const signedIn = await signInWith('google', profile({ email: squatter.email }));
+      expect(signedIn.res.headers.location).toBe(`${appUrl}/`);
+      agent = signedIn.agent;
+    } finally {
+      stop();
+    }
+
+    expect(await prisma.client.workspace.findUnique({ where: { id: squat.id } })).toBeNull();
+    expect(
+      await prisma.client.workspaceMember.findMany({ where: { userId: squatter.id } }),
+    ).toEqual([]);
+    expect(
+      await prisma.client.workspace.count({ where: { id: { in: [other.id, shared.id] } } }),
+    ).toBe(2);
+    expect(await activeOwners(shared.id)).toBe(1);
+    expect(
+      (await prisma.client.invitation.findUniqueOrThrow({ where: { id: invite.id } })).status,
+    ).toBe('REVOKED');
+    const kept = (othersInvite.body as { invitation: { id: string } }).invitation;
+    expect(
+      (await prisma.client.invitation.findUniqueOrThrow({ where: { id: kept.id } })).status,
+    ).toBe('PENDING');
+    expect(events.sort(byKey)).toEqual(
+      [
+        new WorkspaceAccessChangedEvent({ workspaceId: squat.id, userId: squatter.id }),
+        new WorkspaceAccessChangedEvent({ workspaceId: squat.id, userId: accomplice.id }),
+        new WorkspaceAccessChangedEvent({ workspaceId: other.id, userId: squatter.id }),
+        new WorkspaceAccessChangedEvent({ workspaceId: shared.id, userId: squatter.id }),
+      ].sort(byKey),
+    );
+
+    // Neither the second squatter account nor the victim (same user) keeps any access.
+    const accompliceAgent = await agentFor(accomplice);
+    expect((await accompliceAgent.get(`${API}/workspaces/${squat.id}`)).status).toBe(404);
+    expect((await accompliceAgent.get(`${API}/workspaces`)).body).toEqual([]);
+    expect((await agent!.get(`${API}/workspaces`)).body).toEqual([]);
+    for (const wid of [squat.id, other.id, shared.id]) {
+      expect((await agent!.get(`${API}/workspaces/${wid}`)).status).toBe(404);
+    }
+  });
+
+  it("leaves a verified account's workspaces alone when it links a provider", async () => {
+    const owner = await createUser({ passwordHash: 'argon2-hash' });
+    const ws = await createWorkspace({ createdById: owner.id });
+    await addMember(ws.id, owner.id, 'OWNER');
+
+    await signInWith('google', profile({ email: owner.email }));
+
+    expect(await activeOwners(ws.id)).toBe(1);
+  });
+
+  it('decides from committed roles: a co-Owner demotion it waited for makes the squatter sole Owner', async () => {
+    const { squatter } = await squatterSetup();
+    const coOwner = await createUser();
+    const ws = await createWorkspace({ createdById: coOwner.id });
+    await addMember(ws.id, coOwner.id, 'OWNER');
+    await addMember(ws.id, squatter.id, 'OWNER');
+
+    let pending: Promise<{ res: Response }> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // The co-Owner steps down; the takeover starts before that commits.
+        await tx.workspaceMember.update({
+          where: { workspaceId_userId: { workspaceId: ws.id, userId: coOwner.id } },
+          data: { role: 'ADMIN' },
+        });
+        pending = signInWith('github', profile({ email: squatter.email }));
+        await waitForLockWaiter();
+      },
+      { timeout: 15_000 },
+    );
+    expect((await pending!).res.headers.location).toBe(`${appUrl}/`);
+
+    // Never a workspace without an Owner: the squatter was its only Owner, so it is gone.
+    expect(await prisma.client.workspace.findUnique({ where: { id: ws.id } })).toBeNull();
+  });
+
+  it('keeps an Owner when a co-Owner steps down at the same time as the takeover', async () => {
+    const { squatter } = await squatterSetup();
+    const coOwner = await createUser();
+    const ws = await createWorkspace({ createdById: coOwner.id });
+    await addMember(ws.id, coOwner.id, 'OWNER');
+    await addMember(ws.id, squatter.id, 'OWNER');
+    const coOwnerAgent = await agentFor(coOwner);
+
+    let takeover: Promise<{ res: Response }> | undefined;
+    let demotion: Promise<Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId" = ${ws.id}::uuid FOR UPDATE`;
+        takeover = signInWith('github', profile({ email: squatter.email }));
+        await waitForLockWaiter(1);
+        demotion = coOwnerAgent
+          .patch(`${API}/workspaces/${ws.id}/members/${coOwner.id}`)
+          .send({ role: 'ADMIN' })
+          .then((r) => r);
+        await waitForLockWaiter(2);
+      },
+      { timeout: 15_000 },
+    );
+    expect((await takeover!).res.headers.location).toBe(`${appUrl}/`);
+    const { status } = await demotion!;
+
+    const exists = await prisma.client.workspace.findUnique({ where: { id: ws.id } });
+    if (exists) {
+      // The takeover went first: the co-Owner is the last Owner and cannot step down.
+      expect(status).toBe(409);
+      expect(await activeOwners(ws.id)).toBe(1);
+    } else {
+      // The demotion went first: the squatter was left as sole Owner, so the workspace went.
+      expect(status).toBe(200);
+    }
+    expect(await prisma.client.workspaceMember.count({ where: { userId: squatter.id } })).toBe(0);
+  });
+
+  it('does not deadlock with the squatter deleting their own workspace at the same time', async () => {
+    const { squatter, squatterAgent, squat } = await squatterSetup();
+
+    let takeover: Promise<{ res: Response }> | undefined;
+    let deletion: Promise<Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId" = ${squat.id}::uuid FOR UPDATE`;
+        takeover = signInWith('google', profile({ email: squatter.email }));
+        await waitForLockWaiter(1, '%Workspace%');
+        deletion = squatterAgent
+          .delete(`${API}/workspaces/${squat.id}`)
+          .send({ confirm: 'Squat' })
+          .then((r) => r);
+        await waitForLockWaiter(2, '%Workspace%');
+      },
+      { timeout: 15_000 },
+    );
+    expect((await takeover!).res.headers.location).toBe(`${appUrl}/`);
+    expect([204, 404]).toContain((await deletion!).status);
+    expect(await prisma.client.workspace.findUnique({ where: { id: squat.id } })).toBeNull();
   });
 });

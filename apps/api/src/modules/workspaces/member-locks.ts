@@ -4,9 +4,10 @@ import type { Prisma } from '../../generated/prisma/client';
 
 /**
  * Member lock protocol, shared by everything that removes or downgrades an Owner (account
- * deletion, member role change / removal / leave, workspace deletion): lock the affected
- * `WorkspaceMember` rows `FOR UPDATE` in one statement ordered by `("workspaceId", "userId")` and
- * decide only from the rows that statement returned. Postgres re-checks a row that changed while
+ * deletion, member role change / removal / leave, workspace deletion, OAuth takeover via
+ * `removeAllWorkspaceAccess`): lock the affected `WorkspaceMember` rows `FOR UPDATE` in one
+ * statement ordered by `("workspaceId", "userId")` and decide only from the rows that statement
+ * returned. Postgres re-checks a row that changed while
  * the statement waited for it, so the returned roles are the committed ones; an Owner row the
  * statement did not lock is ignored, which can only make the "≥ 1 Owner" check stricter.
  */
