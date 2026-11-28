@@ -53,10 +53,10 @@ export class MembersService {
     private readonly events: EventEmitter2,
   ) {}
 
-  /** The workspace's members, sorted by name. */
+  /** The workspace's members with an active (not deleted) account, sorted by name. */
   async list(workspaceId: string): Promise<WorkspaceMemberDto[]> {
     const rows = await this.prisma.client.workspaceMember.findMany({
-      where: { workspaceId },
+      where: { workspaceId, user: { deletedAt: null } },
       select: MEMBER_SELECT,
     });
     return rows

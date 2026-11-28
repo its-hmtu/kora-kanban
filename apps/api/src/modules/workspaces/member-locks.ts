@@ -1,4 +1,5 @@
-import type { WorkspaceRole } from '@kora/shared';
+import { ErrorCode, type WorkspaceRole } from '@kora/shared';
+import { DomainError } from '../../common/errors/domain-error';
 import type { Prisma } from '../../generated/prisma/client';
 
 /**
@@ -45,3 +46,24 @@ export const hasOtherActiveOwner = (
   locked.some(
     (m) => m.workspaceId === workspaceId && m.userId !== userId && m.role === 'OWNER' && m.active,
   );
+
+/**
+ * For every path that INSERTS a membership for `userId` (workspace creation, invitation accept):
+ * holds the user row `FOR SHARE` until the caller's transaction ends and refuses (401) when the
+ * account is deleted. `DELETE /me` takes that row `FOR UPDATE` first, so either the insert waits
+ * and then sees the deletion, or the deletion waits and then sees (and locks) the new membership.
+ * Returns the user's (committed) email and verification time.
+ */
+export async function lockUserForMembership(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<{ email: string; emailVerifiedAt: Date | null }> {
+  const [user] = await tx.$queryRaw<
+    { email: string; emailVerifiedAt: Date | null; deletedAt: Date | null }[]
+  >`
+    SELECT "email"::text AS "email", "emailVerifiedAt", "deletedAt" FROM "User"
+    WHERE "id" = ${userId}::uuid
+    FOR SHARE`;
+  if (!user || user.deletedAt) throw new DomainError(ErrorCode.UNAUTHENTICATED, 401);
+  return { email: user.email, emailVerifiedAt: user.emailVerifiedAt };
+}

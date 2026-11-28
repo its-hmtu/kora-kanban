@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ErrorCode, type WorkspaceRole } from '@kora/shared';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../src/infra/prisma/prisma.service';
+import { AuthService } from '../../src/modules/auth/auth.service';
 import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
   WorkspaceAccessChangedEvent,
 } from '../../src/modules/workspaces/workspace-access-changed.event';
 import { WorkspacesService } from '../../src/modules/workspaces/workspaces.service';
+import { waitForLockWaiter } from '../setup/db-locks';
 import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
@@ -23,6 +26,9 @@ beforeAll(async () => {
   prisma = await getPrisma();
 });
 beforeEach(resetDb);
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 afterAll(closeHarness);
 
 const validation = (fieldErrors: Record<string, string[]>) => ({
@@ -832,17 +838,83 @@ describe('Owner changes racing DELETE /me', () => {
   });
 });
 
-/**
- * Resolves once at least `count` other backends of this database are blocked waiting for a lock
- * in a statement whose text matches `pattern` (ILIKE).
- */
-async function waitForLockWaiter(count = 1, pattern = '%WorkspaceMember%'): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    const [row] = await prisma.client.$queryRaw<{ waiting: bigint }[]>`
-      SELECT count(*) AS waiting FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE ${pattern}`;
-    if (row && row.waiting >= BigInt(count)) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`fewer than ${count} statements ever waited for a lock`);
-}
+describe('DELETE /me (events)', () => {
+  it('emits the access changes even when signing out every session fails', async () => {
+    const user = await createUser();
+    const ws = await workspaceWith(user.id, 'MEMBER');
+    vi.spyOn(app.get(AuthService), 'logoutAll').mockRejectedValueOnce(new Error('redis down'));
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { events, stop } = captureAccessChanges();
+    try {
+      expect((await (await agentFor(user)).delete(`${API}/me`)).status).toBe(500);
+    } finally {
+      stop();
+    }
+    expect(events).toEqual([
+      new WorkspaceAccessChangedEvent({ workspaceId: ws.id, userId: user.id }),
+    ]);
+    expect(logged).toHaveBeenCalled();
+  });
+});
+
+describe('GET /workspaces/:wid/members (deleted accounts)', () => {
+  it('does not list a member whose account is deleted', async () => {
+    const owner = await createUser();
+    const ws = await workspaceWith(owner.id, 'OWNER');
+    const gone = await createUser({ deletedAt: new Date() });
+    await addMember(ws.id, gone.id, 'MEMBER');
+
+    const res = await (await agentFor(owner)).get(`${API}/workspaces/${ws.id}/members`).expect(200);
+    expect((res.body as { userId: string }[]).map((m) => m.userId)).toEqual([owner.id]);
+  });
+});
+
+describe('Membership inserts racing DELETE /me', () => {
+  it('makes DELETE /me lock the user row first, so a membership committed meanwhile is seen', async () => {
+    const user = await createUser();
+    const agent = await agentFor(user);
+    const ws = await createWorkspace();
+    let pending: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // A membership insert in flight: it holds the user row FOR SHARE (as POST /workspaces and
+        // invitation accept do) and makes the user the sole Owner of a workspace.
+        await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id}::uuid FOR SHARE`;
+        await tx.workspaceMember.create({
+          data: { workspaceId: ws.id, userId: user.id, role: 'OWNER' },
+        });
+        pending = agent.delete(`${API}/me`).then((r) => r);
+        await waitForLockWaiter(1, '%"User"%');
+      },
+      { timeout: 15_000 },
+    );
+    const res = await pending!;
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe(ErrorCode.LAST_OWNER);
+    expect(await roleOf(ws.id, user.id)).toBe('OWNER');
+  });
+
+  it('refuses POST /workspaces (401) for an account deleted while it waited', async () => {
+    const user = await createUser();
+    const agent = await agentFor(user);
+    let pending: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // DELETE /me in flight: it holds the user row FOR UPDATE and marks the account deleted.
+        await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id}::uuid FOR UPDATE`;
+        await tx.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
+        pending = agent
+          .post(`${API}/workspaces`)
+          .send({ name: 'Late' })
+          .then((r) => r);
+        await waitForLockWaiter(1, '%"User"%');
+      },
+      { timeout: 15_000 },
+    );
+    const res = await pending!;
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe(ErrorCode.UNAUTHENTICATED);
+    expect(await prisma.client.workspace.count()).toBe(0);
+    expect(await prisma.client.workspaceMember.count({ where: { userId: user.id } })).toBe(0);
+  });
+});

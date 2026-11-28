@@ -12,7 +12,12 @@ import {
 import { DomainError } from '../../common/errors/domain-error';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { hasOtherActiveOwner, withActive, type LockedMemberRow } from './member-locks';
+import {
+  hasOtherActiveOwner,
+  lockUserForMembership,
+  withActive,
+  type LockedMemberRow,
+} from './member-locks';
 import { slugify, withSlugSuffix } from './slug';
 import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
@@ -71,17 +76,26 @@ export class WorkspacesService {
   }
 
   /**
-   * Creates the workspace with the caller as its OWNER (one nested write, so one transaction).
-   * The slug comes from the name; when taken, a random suffix is added and the insert retried.
+   * Creates the workspace with the caller as its OWNER, in one transaction that holds the caller's
+   * user row (`lockUserForMembership`; a deleted account → 401). The slug comes from the name; when
+   * taken, a random suffix is added and the transaction retried.
    */
   async create(userId: string, { name }: CreateWorkspaceInput): Promise<WorkspaceDetail> {
     const base = slugify(name);
     for (let attempt = 0; ; attempt++) {
       const slug = attempt === 0 ? base : withSlugSuffix(base);
       try {
-        const ws = await this.prisma.client.workspace.create({
-          data: { name, slug, createdById: userId, members: { create: { userId, role: 'OWNER' } } },
-          select: DETAIL_SELECT,
+        const ws = await this.prisma.client.$transaction(async (tx) => {
+          await lockUserForMembership(tx, userId);
+          return tx.workspace.create({
+            data: {
+              name,
+              slug,
+              createdById: userId,
+              members: { create: { userId, role: 'OWNER' } },
+            },
+            select: DETAIL_SELECT,
+          });
         });
         return toDetail(ws, 'OWNER');
       } catch (error) {

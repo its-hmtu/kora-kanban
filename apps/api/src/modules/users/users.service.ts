@@ -130,8 +130,8 @@ export class UsersService {
    * Soft delete that frees the email: in one transaction marks the user deleted, scrubs the email
    * to an unroutable placeholder, drops the password, verification state, linked OAuth accounts,
    * unused tokens and every workspace membership, so the address (or provider account) can sign up
-   * again as a new user. Then revokes every session and clears the cookies, and emits a
-   * `WorkspaceAccessChangedEvent` for each workspace the user left.
+   * again as a new user. Then emits a `WorkspaceAccessChangedEvent` for each workspace the user
+   * left, and revokes every session and clears the cookies.
    *
    * Blocked with 409 LAST_OWNER (details `{ workspaces: [{id, name}] }`) while the user is the only
    * active Owner of a workspace. The check holds the member lock protocol's row locks (see
@@ -141,6 +141,9 @@ export class UsersService {
    */
   async deleteMe(userId: string, res: Response): Promise<void> {
     const left = await this.prisma.client.$transaction(async (tx) => {
+      // The user row first: every path that inserts a membership holds it FOR SHARE, so one
+      // committed meanwhile is visible to the member locks below (see `lockUserForMembership`).
+      await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE`;
       const soleOwned = await this.workspaces.lockSoleOwnedWorkspaces(tx, userId);
       if (soleOwned.length) {
         throw new DomainError(ErrorCode.LAST_OWNER, 409, { workspaces: soleOwned });
@@ -160,12 +163,13 @@ export class UsersService {
       return tx.$queryRaw<{ workspaceId: string }[]>`
         DELETE FROM "WorkspaceMember" WHERE "userId" = ${userId}::uuid RETURNING "workspaceId"`;
     });
-    await this.auth.logoutAll(userId, res);
+    // Before signing out: the memberships are gone whether or not that succeeds.
     for (const { workspaceId } of left) {
       this.events.emit(
         WORKSPACE_ACCESS_CHANGED_EVENT,
         new WorkspaceAccessChangedEvent({ workspaceId, userId }),
       );
     }
+    await this.auth.logoutAll(userId, res);
   }
 }
