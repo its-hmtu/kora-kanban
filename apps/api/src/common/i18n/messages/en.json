@@ -31,6 +31,19 @@
       "cta": "Reset password",
       "fallback": "If the button does not work, copy this link into your browser:",
       "ignore": "If you did not ask to reset your password, you can ignore this email. Your password will not change."
+    },
+    "invitation": {
+      "subject": "{inviterName} invited you to {workspaceName} on Kora",
+      "heading": "You are invited to {workspaceName}",
+      "body": "{inviterName} invited you to join the {workspaceName} workspace on Kora as {role}.",
+      "roles": {
+        "ADMIN": "an Admin",
+        "MEMBER": "a Member",
+        "VIEWER": "a Viewer"
+      },
+      "cta": "Accept invitation",
+      "fallback": "If the button does not work, copy this link into your browser:",
+      "expiry": "This invitation expires in 7 days. If you were not expecting it, you can ignore this email."
     }
   }
 }

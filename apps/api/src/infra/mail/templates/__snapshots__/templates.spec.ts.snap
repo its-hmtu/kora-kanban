@@ -1,5 +1,21 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`email templates > invitation: workspace, inviter and localized role, the accept link and the expiry 1`] = `
+"YOU ARE INVITED TO ACME
+
+Ada invited you to join the Acme workspace on Kora as an Admin.
+
+Accept invitation https://kora.test/invite/abc
+
+If the button does not work, copy this link into your browser:
+
+https://kora.test/invite/abc
+
+This invitation expires in 7 days. If you were not expecting it, you can ignore this email.
+
+You are receiving this email because of activity on your Kora account."
+`;
+
 exports[`email templates > reset-password: English strings from en.json, greeting, link and button 1`] = `
 "RESET YOUR PASSWORD
 

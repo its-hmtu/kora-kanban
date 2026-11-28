@@ -1,0 +1,253 @@
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  ErrorCode,
+  hasWorkspacePermission,
+  uuid,
+  type CreateInvitationInput,
+  type InvitationDto,
+  type InvitationPreview,
+  type WorkspaceRole,
+  type WorkspaceSummary,
+} from '@kora/shared';
+import { resolveLocale } from '../../../common/i18n/messages';
+import { DomainError } from '../../../common/errors/domain-error';
+import type { Prisma } from '../../../generated/prisma/client';
+import { APP_CONFIG } from '../../../infra/config/config.module';
+import type { Env } from '../../../infra/config/env';
+import { CryptoService } from '../../../infra/crypto/crypto.service';
+import { MailService } from '../../../infra/mail/mail.service';
+import { PrismaService } from '../../../infra/prisma/prisma.service';
+import { CLOCK, type Clock } from '../../auth/session.service';
+import { lockUserForMembership } from '../member-locks';
+import { WorkspaceAccessResolver } from '../workspace-access.resolver';
+
+/** An invitation is valid for 7 days (data-model.md "Invitation"). */
+export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Bytes of entropy in an invitation token (base64url in the link; only its sha256 is stored). */
+const TOKEN_BYTES = 32;
+
+const notFound = () => new DomainError(ErrorCode.NOT_FOUND, 404);
+
+const DTO_SELECT = {
+  id: true,
+  email: true,
+  role: true,
+  status: true,
+  expiresAt: true,
+  invitedBy: { select: { id: true, name: true } },
+} satisfies Prisma.InvitationSelect;
+
+const toDto = (row: Prisma.InvitationGetPayload<{ select: typeof DTO_SELECT }>): InvitationDto => ({
+  id: row.id,
+  email: row.email,
+  role: row.role,
+  status: row.status,
+  expiresAt: row.expiresAt.toISOString(),
+  invitedBy: row.invitedBy,
+});
+
+interface LockedInvitation {
+  id: string;
+  email: string | null;
+  role: WorkspaceRole;
+  status: string;
+  expiresAt: Date;
+}
+
+/**
+ * Workspace invitations (contracts/rest-api.md "Workspaces & members", FR-011): email invites are
+ * single use, link invites (`email` null) are multi-use until revoked or expired. Both expire 7
+ * days after creation. The raw token appears only in the creation response and the email.
+ */
+@Injectable()
+export class InvitationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crypto: CryptoService,
+    private readonly mail: MailService,
+    private readonly access: WorkspaceAccessResolver,
+    @Inject(APP_CONFIG) private readonly config: Env,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  /**
+   * Creates an invite. Inviting an Admin needs "Invite or promote to Admin". An email invite to an
+   * existing member → 409 CONFLICT; a pending invite for the same address is revoked and replaced,
+   * and the invitation email is enqueued after commit. `url` is the only copy of the token.
+   */
+  async create(
+    workspaceId: string,
+    inviterId: string,
+    { email, role }: CreateInvitationInput,
+  ): Promise<{ invitation: InvitationDto; url: string }> {
+    const access = await this.access.resolve(workspaceId, inviterId);
+    if (!access?.workspaceRole) throw notFound();
+    if (
+      role === 'ADMIN' &&
+      !hasWorkspacePermission(access.workspaceRole, 'workspace.members.inviteAdmin')
+    ) {
+      throw new DomainError(ErrorCode.FORBIDDEN, 403);
+    }
+
+    const token = this.crypto.randomToken(TOKEN_BYTES);
+    const expiresAt = new Date(this.clock.now().getTime() + INVITATION_TTL_MS);
+    const invitation = await this.prisma.client.$transaction(async (tx) => {
+      if (email !== undefined) {
+        // Serializes invites for one address, so "revoke and replace" leaves one pending invite.
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`invite:${workspaceId}:${email.toLowerCase()}`}, 0))`;
+        const member = await tx.workspaceMember.findFirst({
+          where: { workspaceId, user: { email, deletedAt: null } },
+          select: { userId: true },
+        });
+        if (member) throw new DomainError(ErrorCode.CONFLICT, 409);
+        await tx.invitation.updateMany({
+          where: { workspaceId, email, status: 'PENDING' },
+          data: { status: 'REVOKED' },
+        });
+      }
+      return tx.invitation.create({
+        data: {
+          workspaceId,
+          email: email ?? null,
+          role,
+          tokenHash: this.crypto.sha256(token),
+          invitedById: inviterId,
+          expiresAt,
+        },
+        select: {
+          ...DTO_SELECT,
+          workspace: { select: { name: true } },
+          invitedBy: { select: { id: true, name: true, locale: true } },
+        },
+      });
+    });
+
+    const url = `${this.config.APP_URL}/invite/${token}`;
+    if (email !== undefined) {
+      const invitee = await this.prisma.client.user.findFirst({
+        where: { email, deletedAt: null },
+        select: { locale: true },
+      });
+      await this.mail.send({
+        to: email,
+        template: 'invitation',
+        props: {
+          workspaceName: invitation.workspace.name,
+          inviterName: invitation.invitedBy.name,
+          role,
+          url,
+        },
+        locale: resolveLocale(invitee?.locale ?? invitation.invitedBy.locale, undefined),
+      });
+    }
+    const { id, name } = invitation.invitedBy;
+    return { invitation: toDto({ ...invitation, invitedBy: { id, name } }), url };
+  }
+
+  /** The workspace's pending, unexpired invites, newest first. */
+  async list(workspaceId: string): Promise<InvitationDto[]> {
+    const rows = await this.prisma.client.invitation.findMany({
+      where: { workspaceId, status: 'PENDING', expiresAt: { gt: this.clock.now() } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: DTO_SELECT,
+    });
+    return rows.map(toDto);
+  }
+
+  /** Revokes a pending invite of the workspace; anything else → 404. */
+  async revoke(workspaceId: string, invitationId: string): Promise<void> {
+    if (!uuid.safeParse(invitationId).success) throw notFound();
+    const { count } = await this.prisma.client.invitation.updateMany({
+      where: { id: invitationId, workspaceId, status: 'PENDING' },
+      data: { status: 'REVOKED' },
+    });
+    if (count !== 1) throw notFound();
+  }
+
+  /** Public preview; unknown, revoked, accepted and expired invites are one and the same 404. */
+  async preview(token: string): Promise<InvitationPreview> {
+    const row = await this.prisma.client.invitation.findUnique({
+      where: { tokenHash: this.crypto.sha256(token) },
+      select: {
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        workspace: { select: { name: true } },
+        invitedBy: { select: { name: true } },
+      },
+    });
+    if (!row || row.status !== 'PENDING' || row.expiresAt <= this.clock.now()) throw notFound();
+    return {
+      workspace: { name: row.workspace.name },
+      inviter: { name: row.invitedBy.name },
+      role: row.role,
+      kind: row.email === null ? 'link' : 'email',
+    };
+  }
+
+  /**
+   * Joins the workspace with the invite's role. An email invite needs the caller's email to match
+   * (case-insensitively, 403 EMAIL_MISMATCH) and be verified (403 EMAIL_NOT_VERIFIED); it is then
+   * marked ACCEPTED. A link invite stays PENDING. An existing member keeps their role (no-op).
+   *
+   * Locks, in order: the workspace row `FOR KEY SHARE` (a workspace delete takes it `FOR UPDATE`
+   * first too, so one waits for the other; renames do not conflict), the invite row `FOR UPDATE`
+   * (serializes with revoke and other accepts) and the user row `FOR SHARE`
+   * (`lockUserForMembership`, against `DELETE /me`). An invite found expired by time is marked
+   * EXPIRED (committed) and answered with 404.
+   */
+  async accept(token: string, userId: string): Promise<{ workspace: WorkspaceSummary }> {
+    const tokenHash = this.crypto.sha256(token);
+    const workspace = await this.prisma.client.$transaction(async (tx) => {
+      const found = await tx.invitation.findUnique({
+        where: { tokenHash },
+        select: { workspaceId: true },
+      });
+      if (!found) return null;
+      const [ws] = await tx.$queryRaw<{ id: string; name: string; slug: string }[]>`
+        SELECT "id", "name", "slug" FROM "Workspace" WHERE "id" = ${found.workspaceId}::uuid
+        FOR KEY SHARE`;
+      if (!ws) return null;
+      const [invite] = await tx.$queryRaw<LockedInvitation[]>`
+        SELECT "id", "email"::text AS "email", "role"::text AS "role", "status"::text AS "status",
+          "expiresAt"
+        FROM "Invitation" WHERE "tokenHash" = ${tokenHash}
+        FOR UPDATE`;
+      if (!invite || invite.status !== 'PENDING') return null;
+      if (invite.expiresAt <= this.clock.now()) {
+        await tx.invitation.update({ where: { id: invite.id }, data: { status: 'EXPIRED' } });
+        return null;
+      }
+
+      const user = await lockUserForMembership(tx, userId);
+      if (invite.email !== null) {
+        if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
+          throw new DomainError(ErrorCode.FORBIDDEN, 403, { reason: 'EMAIL_MISMATCH' });
+        }
+        if (!user.emailVerifiedAt) {
+          throw new DomainError(ErrorCode.FORBIDDEN, 403, { reason: 'EMAIL_NOT_VERIFIED' });
+        }
+        await tx.invitation.update({
+          where: { id: invite.id },
+          data: { status: 'ACCEPTED', acceptedById: userId },
+        });
+      }
+
+      // Already a member → keep the current role (skipDuplicates also covers a concurrent join).
+      await tx.workspaceMember.createMany({
+        data: [{ workspaceId: ws.id, userId, role: invite.role }],
+        skipDuplicates: true,
+      });
+      const { role } = await tx.workspaceMember.findUniqueOrThrow({
+        where: { workspaceId_userId: { workspaceId: ws.id, userId } },
+        select: { role: true },
+      });
+      return { ...ws, role };
+    });
+    if (!workspace) throw notFound();
+    return { workspace };
+  }
+}

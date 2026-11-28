@@ -24,6 +24,7 @@ const AUTHENTICATED_ONLY: readonly string[] = [
   'UsersController.deleteMe',
   'WorkspacesController.list',
   'WorkspacesController.create',
+  'InvitationsController.accept',
 ];
 
 /** Every controller route in the app that has neither `@Public()` nor `@RequirePermission(...)`. */
