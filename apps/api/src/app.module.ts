@@ -26,7 +26,7 @@ import { UsersModule } from './modules/users/users.module';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module';
 
 /**
- * Test-only modules (`POST /api/v1/__test/reset` for e2e). Decided when this file is first
+ * Test-only modules (`POST /api/v1/__test/reset` and `/__test/session` for e2e). Decided when this file is first
  * evaluated, from the raw NODE_ENV: entrypoints import `load-env` before AppModule, so `.env` is
  * already applied, and an unset NODE_ENV (config default `development`) leaves them out. Outside
  * NODE_ENV=test the routes are never registered at all.

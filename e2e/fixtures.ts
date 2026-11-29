@@ -16,7 +16,7 @@ import {
 
 /** Must equal the API's APP_URL: CsrfGuard requires `Origin` to match it on every POST. */
 export const APP_ORIGIN = 'http://localhost:5173';
-/** Password every e2e user signs up with. */
+/** Password the UI sign-up flows use (tests/auth.spec.ts); `signUpAndLogin` users have none. */
 export const E2E_PASSWORD = 'kora-e2e-password-1';
 
 export interface E2EUser {
@@ -30,7 +30,11 @@ export interface E2EUser {
  * (`GET /auth/csrf` sets the `kora_csrf` cookie in this request context), then echo it in
  * `X-CSRF-Token` with `Origin` = APP_URL. Throws on a non-2xx response.
  */
-async function apiPost(request: APIRequestContext, path: string, data?: unknown): Promise<unknown> {
+export async function apiPost(
+  request: APIRequestContext,
+  path: string,
+  data?: unknown,
+): Promise<unknown> {
   const csrf = await request.get('/api/v1/auth/csrf');
   expect(csrf.ok(), `GET /api/v1/auth/csrf → ${csrf.status()}`).toBe(true);
   const { csrfToken } = (await csrf.json()) as { csrfToken: string };
@@ -57,18 +61,18 @@ export function uniqueEmail(testInfo: TestInfo): string {
 }
 
 /**
- * Registers `{email, name}` through `POST /auth/register`, which signs the new (unverified) user
- * in: the `kora_sid` session cookie lands in `page`'s browser context.
+ * Signs `{email, name}` in through the test-only `POST /api/v1/__test/session` (NODE_ENV=test):
+ * creates the user verified (or reuses an existing one), so setup never spends the real auth rate
+ * limits; the `kora_sid` session cookie lands in `page`'s browser context. Specs that exercise the
+ * real register/login flow (tests/auth.spec.ts) use the UI instead.
  */
 export async function signUpAndLogin(
   page: Page,
   { email, name }: { email: string; name: string },
 ): Promise<E2EUser> {
-  const { user } = (await apiPost(page.request, '/auth/register', {
-    email,
-    password: E2E_PASSWORD,
-    name,
-  })) as { user: E2EUser };
+  const { user } = (await apiPost(page.request, '/__test/session', { email, name })) as {
+    user: E2EUser;
+  };
   return user;
 }
 
