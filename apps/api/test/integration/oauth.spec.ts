@@ -735,6 +735,44 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     expect(await prisma.client.workspace.findUnique({ where: { id: squat.id } })).toBeNull();
   });
 
+  it('does not deadlock with deleting a workspace where the squatter is a member with a pending invite', async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+    const otherOwner = await createUser();
+    const other = await createWorkspace({ createdById: otherOwner.id, name: 'Other' });
+    await addMember(other.id, otherOwner.id, 'OWNER');
+    await addMember(other.id, squatter.id, 'ADMIN');
+    const sent = await squatterAgent
+      .post(`${API}/workspaces/${other.id}/invitations`)
+      .send({ role: 'MEMBER' })
+      .expect(201);
+    const invite = (sent.body as { invitation: { id: string } }).invitation;
+    const ownerAgent = await agentFor(otherOwner);
+
+    let takeover: Promise<{ res: Response }> | undefined;
+    let deletion: Promise<Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // Holding the invite parks the takeover on revoking it (it already holds the user row)...
+        await tx.$queryRaw`SELECT 1 FROM "Invitation" WHERE "id" = ${invite.id}::uuid FOR UPDATE`;
+        takeover = signInWith('google', profile({ email: squatter.email }));
+        await waitForLockWaiter(1, '%Invitation%');
+        // ...and the deletion queues behind it for the same invite: it must not hold the member
+        // rows the takeover goes on to lock once it has the invite.
+        deletion = ownerAgent
+          .delete(`${API}/workspaces/${other.id}`)
+          .send({ confirm: 'Other' })
+          .then((r) => r);
+        await waitForLockWaiter(2, '%');
+      },
+      { timeout: 15_000 },
+    );
+
+    expect((await takeover!).res.headers.location).toBe(`${appUrl}/`);
+    expect((await deletion!).status).toBe(204);
+    expect(await prisma.client.workspace.findUnique({ where: { id: other.id } })).toBeNull();
+    expect(await prisma.client.invitation.count({ where: { workspaceId: other.id } })).toBe(0);
+  });
+
   /**
    * Runs the victim's OAuth login and, while the takeover holds all of its locks (it is parked on
    * deleting the squatter's sessions, its last step), sends `squatterRequest` with the squatter's

@@ -6,6 +6,7 @@ describe('safeNext', () => {
     ['/', '/'],
     ['/boards/1', '/boards/1'],
     ['/boards/1?tab=a#x', '/boards/1?tab=a#x'],
+    [`/${'a'.repeat(511)}`, `/${'a'.repeat(511)}`],
   ])('accepts same-origin path %s', (input, expected) => {
     expect(safeNext(input)).toBe(expected);
   });
@@ -23,6 +24,7 @@ describe('safeNext', () => {
     'javascript:alert(1)',
     '/ok\nLocation: x',
     '/\tfoo',
+    `/${'a'.repeat(512)}`,
   ])('falls back to / for %j', (input) => {
     expect(safeNext(input)).toBe('/');
   });

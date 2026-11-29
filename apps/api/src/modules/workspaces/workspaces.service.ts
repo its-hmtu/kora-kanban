@@ -135,9 +135,11 @@ export class WorkspacesService {
   /**
    * Hard delete (memberships, invitations and everything below cascade) once `confirm` equals the
    * current name exactly. Follows the member lock protocol (see `member-locks.ts`): the
-   * workspace row first, so no member can join in between, then every member row in `userId`
-   * order before the cascade, so it cannot deadlock with `DELETE /me` or a member change. After
-   * commit every former member gets a `WorkspaceAccessChangedEvent`.
+   * workspace row first, so no member can join in between, then its invitation rows (the cascade
+   * deletes them; taking them before any member row means it never holds a member row an OAuth
+   * takeover waits for while that takeover holds an invitation), then every member row in
+   * `userId` order before the cascade, so it cannot deadlock with `DELETE /me` or a member change.
+   * After commit every former member gets a `WorkspaceAccessChangedEvent`.
    */
   async delete(workspaceId: string, { confirm }: DeleteWorkspaceInput): Promise<void> {
     const removed = await this.prisma.client.$transaction(async (tx) => {
@@ -149,6 +151,10 @@ export class WorkspacesService {
           fieldErrors: { confirm: ['CONFIRM_MISMATCH'] },
         });
       }
+      await tx.$queryRaw`
+        SELECT 1 FROM "Invitation" WHERE "workspaceId" = ${workspaceId}::uuid
+        ORDER BY "id"
+        FOR UPDATE`;
       const members = await tx.$queryRaw<{ userId: string }[]>`
         SELECT "userId" FROM "WorkspaceMember" WHERE "workspaceId" = ${workspaceId}::uuid
         ORDER BY "userId"

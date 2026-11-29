@@ -26,15 +26,21 @@ import type { Prisma } from '../../generated/prisma/client';
  *   changes, removals and leaves: member rows only (`withActive` reads users without locking).
  *   Neither ever waits on an Invitation (or a User) row while holding member rows, so an accept
  *   holding an invite and waiting for an inviter's member row always gets it once they commit.
- * - Workspace deletion: workspace `FOR UPDATE` first, then the cascade (members, invitations).
+ * - Workspace deletion: workspace `FOR UPDATE` → its invitations `FOR UPDATE` (ordered by id) →
+ *   its member rows → the cascade. It never locks a User row.
  * - OAuth takeover (`removeAllWorkspaceAccess`): owned workspaces `FOR UPDATE` → user
  *   `FOR NO KEY UPDATE` → its PENDING invitations (revoked) → member rows. The invitations come
  *   after the user row (not before, as the global order would have it) so that no invite created
- *   meanwhile survives. Accepted consequence: if the squatter itself accepts one of its own
- *   invites during the takeover, the accept holds that invite and waits for the squatter's user
- *   row while the takeover holds the user row and waits for the invite; Postgres aborts one of
- *   the two (deadlock, a 500 for the accept or a failed OAuth login that can simply be retried).
- *   Only the attacker can trigger it, against itself.
+ *   meanwhile survives. This User → Invitation inversion is the only departure from the global
+ *   order, so a cycle needs a transaction that holds an invitation the takeover revokes (one the
+ *   squatter sent) and then waits for the squatter's user row. Workspace deletion never does (it
+ *   locks no User row, and it takes the invitations before the member rows the takeover waits
+ *   for); invite creation and `DELETE /me` take the user row before any invitation; an accept
+ *   locks only its own user row. So the only remaining cycle is the squatter accepting an invite
+ *   it sent itself during the takeover: the accept holds that invite and waits for the squatter's
+ *   user row while the takeover holds the user row and waits for the invite; Postgres aborts one
+ *   of the two (deadlock, a 500 for the accept or a failed OAuth login that can simply be
+ *   retried). Accepted: only the attacker can trigger it, against itself.
  */
 export interface LockedMemberRow {
   workspaceId: string;
