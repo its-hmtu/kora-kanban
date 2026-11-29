@@ -48,6 +48,24 @@ describe('register page', () => {
     });
   });
 
+  it('honours a safe next target after registering and carries it on the links', async () => {
+    stubApi((path) => (path === '/auth/register' ? created : { status: 200, body: me }));
+    const router = renderAt('/register?next=%2Finvite%2FT');
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/login?next=%2Finvite%2FT',
+    );
+    await fill();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/invite/T'));
+  });
+
+  it('ignores an unsafe next target', async () => {
+    stubApi((path) => (path === '/auth/register' ? created : { status: 200, body: me }));
+    const router = renderAt('/register?next=%2F%2Fevil.example');
+    await fill();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+  });
+
   it('shows EMAIL_TAKEN on the email field', async () => {
     stubApi(() => apiError(422, 'VALIDATION', { fieldErrors: { email: ['EMAIL_TAKEN'] } }));
     renderAt('/register');

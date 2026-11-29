@@ -3,6 +3,7 @@ import type {
   CreateWorkspaceInput,
   DeleteWorkspaceInput,
   InvitationDto,
+  InvitationPreview,
   UpdateMemberRoleInput,
   UpdateWorkspaceInput,
   WorkspaceDetail,
@@ -182,5 +183,13 @@ export function useAcceptInvitation() {
         })
       ).workspace,
     onSuccess: () => refreshMemberships(queryClient),
+  });
+}
+
+/** Public preview of an invitation. A 404 (unknown, expired or revoked) is not retried. */
+export function useInvitationPreview(token: string) {
+  return useQuery({
+    queryKey: ['invitation', token] as const,
+    queryFn: () => apiFetch<InvitationPreview>(`/invitations/${token}`, { redirectOn401: false }),
   });
 }

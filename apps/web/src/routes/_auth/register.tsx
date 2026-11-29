@@ -11,13 +11,18 @@ import { FormAlert } from '@/features/auth/components/form-alert';
 import { OAuthButtons } from '@/features/auth/components/oauth-buttons';
 import { useRegister } from '@/features/auth/api';
 import { applyApiError, fieldError } from '@/features/auth/form-errors';
+import { safeNext } from '@/lib/safe-next';
 
 export const Route = createFileRoute('/_auth/register')({
+  // Only a same-origin path survives; registering signs in and redirects there.
+  validateSearch: (search: Record<string, unknown>): { next?: string } =>
+    typeof search.next === 'string' ? { next: safeNext(search.next) } : {},
   component: RegisterPage,
 });
 
 function RegisterPage() {
   const { t } = useTranslation('auth');
+  const { next } = Route.useSearch();
   const router = useRouter();
   const registerUser = useRegister();
   const [formError, setFormError] = useState<string | null>(null);
@@ -33,7 +38,7 @@ function RegisterPage() {
     try {
       await registerUser.mutateAsync(values);
       // Registering signs the user in.
-      router.history.push('/');
+      router.history.push(safeNext(next));
     } catch (err) {
       setFormError(applyApiError(err, t, setError));
     }
@@ -47,13 +52,13 @@ function RegisterPage() {
       footer={
         <p>
           {t('register.loginPrompt')}{' '}
-          <Link to="/login" className="underline">
+          <Link to="/login" search={next ? { next } : {}} className="underline">
             {t('register.loginLink')}
           </Link>
         </p>
       }
     >
-      <OAuthButtons />
+      <OAuthButtons next={next} />
       <form onSubmit={onSubmit} noValidate className="space-y-4">
         <FormAlert message={formError} />
         <AuthField

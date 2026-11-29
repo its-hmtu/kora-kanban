@@ -43,12 +43,92 @@
       "working": "Deleting...",
       "cancel": "Cancel",
       "mismatch": "The name does not match."
-    }
+    },
+    "members": "Members"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
     "throttled": "Too many attempts. Please wait a moment and try again.",
     "required": "Enter a name.",
-    "tooLong": "That name is too long."
+    "tooLong": "That name is too long.",
+    "lastOwner": "A workspace must keep at least one Owner.",
+    "conflict": "This person is already a member or has a pending invite.",
+    "invalidEmail": "Enter a valid email address."
+  },
+  "roles": {
+    "OWNER": "Owner",
+    "ADMIN": "Admin",
+    "MEMBER": "Member",
+    "VIEWER": "Viewer"
+  },
+  "members": {
+    "title": "Members",
+    "back": "Back to settings",
+    "name": "Member",
+    "role": "Role",
+    "actions": "Actions",
+    "you": "(you)",
+    "roleFor": "Role for {{name}}",
+    "remove": {
+      "button": "Remove {{name}}",
+      "title": "Remove {{name}}?",
+      "description": "They will lose access to this workspace.",
+      "confirm": "Remove member",
+      "working": "Removing...",
+      "cancel": "Cancel"
+    },
+    "leave": {
+      "button": "Leave workspace",
+      "title": "Leave this workspace?",
+      "description": "You will lose access until someone invites you again.",
+      "confirm": "Leave",
+      "working": "Leaving...",
+      "cancel": "Cancel"
+    }
+  },
+  "invite": {
+    "open": "Invite people",
+    "title": "Invite people",
+    "description": "Invite someone by email, or create a link to share.",
+    "modeEmail": "By email",
+    "modeLink": "Invite link",
+    "email": "Email",
+    "role": "Role",
+    "send": "Send invite",
+    "sending": "Sending...",
+    "copy": "Copy invite link",
+    "copying": "Creating link...",
+    "sent": "Invitation sent to {{email}}.",
+    "copied": "Invite link copied.",
+    "copyFailed": "The link was created but could not be copied. Copy it manually: {{url}}",
+    "cancel": "Cancel"
+  },
+  "pending": {
+    "title": "Pending invites",
+    "empty": "No pending invites.",
+    "link": "Link",
+    "expires": "Expires {{date}}",
+    "revoke": "Revoke invite for {{who}}",
+    "revokeLink": "Revoke link invite",
+    "revokeButton": "Revoke"
+  },
+  "invitePage": {
+    "title": "You are invited",
+    "preview": "{{inviter}} invited you to join {{workspace}}.",
+    "role": "Role: {{role}}",
+    "signedOut": "Sign in or create an account to join.",
+    "signIn": "Sign in",
+    "register": "Create account",
+    "join": "Join {{name}}",
+    "joining": "Joining...",
+    "invalid": "This invite is invalid or has expired.",
+    "invalidHint": "Ask the person who invited you for a new link.",
+    "unverified": "Verify your email first. We sent a link to your inbox, or you can send it again.",
+    "resend": "Resend verification email",
+    "resending": "Sending...",
+    "resent": "Verification email sent.",
+    "mismatch": "This invite is for a different email address. Sign in with the address it was sent to.",
+    "switch": "Switch account",
+    "loading": "Loading invite..."
   }
 }

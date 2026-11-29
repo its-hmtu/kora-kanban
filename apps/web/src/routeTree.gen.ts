@@ -17,10 +17,12 @@ import { Route as AuthLoginRouteImport } from './routes/_auth/login'
 import { Route as AuthRegisterRouteImport } from './routes/_auth/register'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
 import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email'
+import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppWWorkspaceSlugRouteImport } from './routes/_app/w/$workspaceSlug'
 import { Route as AppWWorkspaceSlugIndexRouteImport } from './routes/_app/w/$workspaceSlug/index'
 import { Route as AppWWorkspaceSlugSettingsIndexRouteImport } from './routes/_app/w/$workspaceSlug/settings/index'
+import { Route as AppWWorkspaceSlugSettingsMembersRouteImport } from './routes/_app/w/$workspaceSlug/settings/members'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -60,6 +62,11 @@ const AuthVerifyEmailRoute = AuthVerifyEmailRouteImport.update({
   path: '/verify-email',
   getParentRoute: () => AuthRoute,
 } as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppSettingsProfileRoute = AppSettingsProfileRouteImport.update({
   id: '/settings/profile',
   path: '/settings/profile',
@@ -81,6 +88,12 @@ const AppWWorkspaceSlugSettingsIndexRoute =
     path: '/settings/',
     getParentRoute: () => AppWWorkspaceSlugRoute,
   } as any)
+const AppWWorkspaceSlugSettingsMembersRoute =
+  AppWWorkspaceSlugSettingsMembersRouteImport.update({
+    id: '/settings/members',
+    path: '/settings/members',
+    getParentRoute: () => AppWWorkspaceSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -89,9 +102,11 @@ export interface FileRoutesByFullPath {
   '/register': typeof AuthRegisterRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
   '/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
+  '/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -101,8 +116,10 @@ export interface FileRoutesByTo {
   '/register': typeof AuthRegisterRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/w/$workspaceSlug': typeof AppWWorkspaceSlugIndexRoute
+  '/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/w/$workspaceSlug/settings': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRoutesById {
@@ -114,10 +131,12 @@ export interface FileRoutesById {
   '/_auth/register': typeof AuthRegisterRoute
   '/_auth/reset-password': typeof AuthResetPasswordRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/_app/': typeof AppIndexRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
   '/_app/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
+  '/_app/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/_app/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRouteTypes {
@@ -129,9 +148,11 @@ export interface FileRouteTypes {
     | '/register'
     | '/reset-password'
     | '/verify-email'
+    | '/invite/$token'
     | '/settings/profile'
     | '/w/$workspaceSlug'
     | '/w/$workspaceSlug/'
+    | '/w/$workspaceSlug/settings/members'
     | '/w/$workspaceSlug/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -141,8 +162,10 @@ export interface FileRouteTypes {
     | '/register'
     | '/reset-password'
     | '/verify-email'
+    | '/invite/$token'
     | '/settings/profile'
     | '/w/$workspaceSlug'
+    | '/w/$workspaceSlug/settings/members'
     | '/w/$workspaceSlug/settings'
   id:
     | '__root__'
@@ -153,16 +176,19 @@ export interface FileRouteTypes {
     | '/_auth/register'
     | '/_auth/reset-password'
     | '/_auth/verify-email'
+    | '/invite/$token'
     | '/_app/'
     | '/_app/settings/profile'
     | '/_app/w/$workspaceSlug'
     | '/_app/w/$workspaceSlug/'
+    | '/_app/w/$workspaceSlug/settings/members'
     | '/_app/w/$workspaceSlug/settings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  InviteTokenRoute: typeof InviteTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -223,6 +249,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthVerifyEmailRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/settings/profile': {
       id: '/_app/settings/profile'
       path: '/settings/profile'
@@ -251,16 +284,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceSlugSettingsIndexRouteImport
       parentRoute: typeof AppWWorkspaceSlugRoute
     }
+    '/_app/w/$workspaceSlug/settings/members': {
+      id: '/_app/w/$workspaceSlug/settings/members'
+      path: '/settings/members'
+      fullPath: '/w/$workspaceSlug/settings/members'
+      preLoaderRoute: typeof AppWWorkspaceSlugSettingsMembersRouteImport
+      parentRoute: typeof AppWWorkspaceSlugRoute
+    }
   }
 }
 
 interface AppWWorkspaceSlugRouteChildren {
   AppWWorkspaceSlugIndexRoute: typeof AppWWorkspaceSlugIndexRoute
+  AppWWorkspaceSlugSettingsMembersRoute: typeof AppWWorkspaceSlugSettingsMembersRoute
   AppWWorkspaceSlugSettingsIndexRoute: typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 
 const AppWWorkspaceSlugRouteChildren: AppWWorkspaceSlugRouteChildren = {
   AppWWorkspaceSlugIndexRoute: AppWWorkspaceSlugIndexRoute,
+  AppWWorkspaceSlugSettingsMembersRoute: AppWWorkspaceSlugSettingsMembersRoute,
   AppWWorkspaceSlugSettingsIndexRoute: AppWWorkspaceSlugSettingsIndexRoute,
 }
 
@@ -302,6 +344,7 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  InviteTokenRoute: InviteTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

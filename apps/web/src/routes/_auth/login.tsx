@@ -71,7 +71,7 @@ function LoginPage() {
           </p>
           <p>
             {t('login.registerPrompt')}{' '}
-            <Link to="/register" className="underline">
+            <Link to="/register" search={next ? { next } : {}} className="underline">
               {t('login.registerLink')}
             </Link>
           </p>

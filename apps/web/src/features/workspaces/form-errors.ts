@@ -20,3 +20,22 @@ export function isConfirmMismatch(err: unknown): boolean {
     ?.fieldErrors;
   return err instanceof ApiError && fe?.confirm?.includes('CONFIRM_MISMATCH') === true;
 }
+
+/** True for a 409 with the given API error code. */
+function isConflict(err: unknown, code: ErrorCode): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === code;
+}
+
+/** Message for a failed member change or removal; LAST_OWNER has its own text. */
+export function memberFailure(err: unknown, t: TFunction): string {
+  return isConflict(err, ErrorCode.LAST_OWNER)
+    ? t('workspace:errors.lastOwner')
+    : workspaceFailure(err, t);
+}
+
+/** Message for a failed invite creation; a duplicate has its own text. */
+export function inviteFailure(err: unknown, t: TFunction): string {
+  return isConflict(err, ErrorCode.CONFLICT)
+    ? t('workspace:errors.conflict')
+    : workspaceFailure(err, t);
+}
