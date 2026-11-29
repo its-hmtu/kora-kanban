@@ -26,12 +26,14 @@ describe('app index', () => {
 });
 
 describe('workspace home', () => {
-  it('shows the name and the boards placeholder', async () => {
-    serveWorkspaces([workspace('Acme')]);
+  it('shows the name and an empty state when there are no boards', async () => {
+    serveWorkspaces([workspace('Acme')], (path) =>
+      path === '/workspaces/id-acme/boards' ? { status: 200, body: [] } : undefined,
+    );
     renderAt('/w/acme');
     const home = await screen.findByTestId('workspace-home');
     expect(within(home).getByRole('heading', { name: 'Acme' })).toBeInTheDocument();
-    expect(home).toHaveTextContent('Boards will appear here.');
+    expect(await within(home).findByText('No boards yet')).toBeInTheDocument();
   });
 
   it.each(['OWNER', 'VIEWER'] as const)(

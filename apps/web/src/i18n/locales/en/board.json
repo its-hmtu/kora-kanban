@@ -1,1 +1,30 @@
-{}
+{
+  "list": {
+    "title": "Boards",
+    "empty": {
+      "title": "No boards yet",
+      "description": "Boards organize your cards into columns."
+    },
+    "loadFailed": "Boards could not be loaded.",
+    "archived": "Archived"
+  },
+  "visibility": {
+    "PRIVATE": "Private",
+    "WORKSPACE": "Workspace"
+  },
+  "create": {
+    "button": "Create board",
+    "title": "Create board",
+    "description": "Start from the default columns or an empty board.",
+    "name": "Board name",
+    "visibility": "Visibility",
+    "template": "Template",
+    "templates": {
+      "default": "Default (To Do, In Progress, Done)",
+      "blank": "Blank (no columns)"
+    },
+    "submit": "Create",
+    "submitting": "Creating...",
+    "cancel": "Cancel"
+  }
+}

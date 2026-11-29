@@ -1,0 +1,361 @@
+import {
+  positionBetween,
+  type ArchivedColumnDto,
+  type BoardDto,
+  type BoardSnapshot,
+  type CardDetail,
+  type CardSummary,
+  type ColumnDto,
+  type CreateBoardInput,
+  type CreateCardInput,
+  type CreateColumnInput,
+  type DeleteBoardInput,
+  type MoveCardInput,
+  type MoveCardResult,
+  type UpdateBoardInput,
+  type UpdateCardInput,
+  type UpdateColumnInput,
+  type WithBoardVersion,
+} from '@kora/shared';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { apiFetch } from '@/lib/api-client';
+
+/** These mutations' errors are rendered by their forms/dialogs, so the global error toast is skipped. */
+const INLINE = { inlineErrors: true } as const;
+
+export const boardsKey = (wid: string) => ['workspace', wid, 'boards'] as const;
+export const boardKey = (bid: string) => ['board', bid] as const;
+
+/** Every workspace's board list (a board's workspace is not known to every mutation). */
+const refreshBoardLists = (queryClient: QueryClient) =>
+  queryClient.invalidateQueries({
+    queryKey: ['workspace'],
+    predicate: (query) => query.queryKey[2] === 'boards',
+  });
+
+const isNewer = (version: string, than: string) => BigInt(version) > BigInt(than);
+// Positions are compared by code unit, like the API's binary collation.
+const byPosition = (a: { position: string; id: string }, b: { position: string; id: string }) =>
+  a.position < b.position
+    ? -1
+    : a.position > b.position
+      ? 1
+      : a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : 0;
+
+/**
+ * Applies a mutation's result to the cached snapshot, unless the snapshot already holds a version
+ * at least as new (a later change, e.g. from realtime, already includes this one).
+ */
+function patchSnapshot(
+  queryClient: QueryClient,
+  bid: string,
+  boardVersion: string,
+  patch: (snapshot: BoardSnapshot) => BoardSnapshot,
+) {
+  queryClient.setQueryData<BoardSnapshot>(boardKey(bid), (snapshot) =>
+    snapshot && isNewer(boardVersion, snapshot.boardVersion)
+      ? { ...patch(snapshot), boardVersion }
+      : snapshot,
+  );
+}
+
+const sortedColumns = (columns: ColumnDto[]) => [...columns].sort(byPosition);
+const replaceColumn = (columns: ColumnDto[], column: ColumnDto) =>
+  sortedColumns(columns.map((c) => (c.id === column.id ? column : c)));
+
+function toColumn({ id, name, position, category }: ColumnDto): ColumnDto {
+  return { id, name, position, category };
+}
+
+function toCardSummary(detail: WithBoardVersion<CardDetail>): CardSummary {
+  const {
+    boardVersion,
+    boardId,
+    description,
+    startDate,
+    completedAt,
+    archivedAt,
+    createdAt,
+    updatedAt,
+    ...summary
+  } = detail;
+  void [
+    boardVersion,
+    boardId,
+    description,
+    startDate,
+    completedAt,
+    archivedAt,
+    createdAt,
+    updatedAt,
+  ];
+  return summary;
+}
+
+function toBoard(response: WithBoardVersion<BoardDto>): BoardDto {
+  const { boardVersion, ...board } = response;
+  void boardVersion;
+  return board;
+}
+
+const newMutationId = () => crypto.randomUUID();
+
+export function useBoards(wid: string) {
+  return useQuery({
+    queryKey: boardsKey(wid),
+    queryFn: () => apiFetch<BoardDto[]>(`/workspaces/${wid}/boards`),
+  });
+}
+
+export function useBoard(bid: string) {
+  return useQuery({
+    queryKey: boardKey(bid),
+    queryFn: () => apiFetch<BoardSnapshot>(`/boards/${bid}`),
+  });
+}
+
+export function useCreateBoard(wid: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: INLINE,
+    mutationFn: (input: CreateBoardInput) =>
+      apiFetch<WithBoardVersion<BoardDto>>(`/workspaces/${wid}/boards`, {
+        method: 'POST',
+        body: input,
+        clientMutationId: newMutationId(),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: boardsKey(wid) }),
+  });
+}
+
+function useBoardMutation<TVars, TResponse extends { boardVersion: string }>(
+  bid: string,
+  request: (vars: TVars, clientMutationId: string) => Promise<TResponse>,
+  patch: (snapshot: BoardSnapshot, response: TResponse, vars: TVars) => BoardSnapshot,
+  options: { refreshLists?: boolean; inline?: boolean } = {},
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: options.inline === false ? undefined : INLINE,
+    mutationFn: (vars: TVars) => request(vars, newMutationId()),
+    onSuccess: (response, vars) => {
+      patchSnapshot(queryClient, bid, response.boardVersion, (s) => patch(s, response, vars));
+      if (options.refreshLists) return refreshBoardLists(queryClient);
+    },
+  });
+}
+
+export function useUpdateBoard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (input: UpdateBoardInput, clientMutationId) =>
+      apiFetch<WithBoardVersion<BoardDto>>(`/boards/${bid}`, {
+        method: 'PATCH',
+        body: input,
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, board: toBoard(response) }),
+    { refreshLists: true },
+  );
+}
+
+export function useArchiveBoard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (_: void, clientMutationId) =>
+      apiFetch<WithBoardVersion<BoardDto>>(`/boards/${bid}/archive`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, board: toBoard(response) }),
+    { refreshLists: true },
+  );
+}
+
+/** A replayed delete answers 404, which the board's absence makes a success for the caller too. */
+export function useDeleteBoard(bid: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: INLINE,
+    mutationFn: (input: DeleteBoardInput) =>
+      apiFetch<void>(`/boards/${bid}`, { method: 'DELETE', body: input }),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: boardKey(bid) });
+      return refreshBoardLists(queryClient);
+    },
+  });
+}
+
+export function useCreateColumn(bid: string) {
+  return useBoardMutation(
+    bid,
+    (input: CreateColumnInput, clientMutationId) =>
+      apiFetch<WithBoardVersion<ColumnDto>>(`/boards/${bid}/columns`, {
+        method: 'POST',
+        body: input,
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, columns: sortedColumns([...s.columns, toColumn(response)]) }),
+  );
+}
+
+export function useUpdateColumn(bid: string) {
+  return useBoardMutation(
+    bid,
+    ({ columnId, ...input }: UpdateColumnInput & { columnId: string }, clientMutationId) =>
+      apiFetch<WithBoardVersion<ColumnDto>>(`/columns/${columnId}`, {
+        method: 'PATCH',
+        body: input,
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, columns: replaceColumn(s.columns, toColumn(response)) }),
+  );
+}
+
+/** Archiving a column takes its cards off the board with it. */
+export function useArchiveColumn(bid: string) {
+  return useBoardMutation(
+    bid,
+    (columnId: string, clientMutationId) =>
+      apiFetch<WithBoardVersion<ArchivedColumnDto>>(`/columns/${columnId}/archive`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s, response) => ({
+      ...s,
+      columns: s.columns.filter((c) => c.id !== response.id),
+      cards: s.cards.filter((c) => c.columnId !== response.id),
+    }),
+  );
+}
+
+export function useCreateCard(bid: string) {
+  return useBoardMutation(
+    bid,
+    ({ columnId, ...input }: CreateCardInput & { columnId: string }, clientMutationId) =>
+      apiFetch<WithBoardVersion<CardSummary>>(`/columns/${columnId}/cards`, {
+        method: 'POST',
+        body: input,
+        clientMutationId,
+      }),
+    (s, { boardVersion, ...card }) => {
+      void boardVersion;
+      return { ...s, cards: [...s.cards, card] };
+    },
+  );
+}
+
+export function useUpdateCard(bid: string) {
+  return useBoardMutation(
+    bid,
+    ({ cardId, ...input }: UpdateCardInput & { cardId: string }, clientMutationId) =>
+      apiFetch<WithBoardVersion<CardDetail>>(`/cards/${cardId}`, {
+        method: 'PATCH',
+        body: input,
+        clientMutationId,
+      }),
+    (s, response) => {
+      const card = toCardSummary(response);
+      return { ...s, cards: s.cards.map((c) => (c.id === card.id ? card : c)) };
+    },
+  );
+}
+
+export function useArchiveCard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (cardId: string, clientMutationId) =>
+      apiFetch<WithBoardVersion<CardDetail>>(`/cards/${cardId}/archive`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, cards: s.cards.filter((c) => c.id !== response.id) }),
+  );
+}
+
+export function useDeleteCard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (cardId: string, clientMutationId) =>
+      apiFetch<WithBoardVersion<object>>(`/cards/${cardId}`, {
+        method: 'DELETE',
+        clientMutationId,
+      }),
+    (s, _response, cardId) => ({ ...s, cards: s.cards.filter((c) => c.id !== cardId) }),
+  );
+}
+
+export type MoveCardVariables = MoveCardInput & { cardId: string };
+
+/**
+ * The position the API would pick: right after `afterCardId`, else right before `beforeCardId`,
+ * else the end of the target column. Provisional until the server answers with the real key.
+ */
+function provisionalPosition(
+  cards: CardSummary[],
+  { cardId, toColumnId, afterCardId, beforeCardId }: MoveCardVariables,
+): string | undefined {
+  const others = cards.filter((c) => c.columnId === toColumnId && c.id !== cardId).sort(byPosition);
+  let index = others.length - 1;
+  if (afterCardId !== undefined) index = others.findIndex((c) => c.id === afterCardId);
+  else if (beforeCardId !== undefined) index = others.findIndex((c) => c.id === beforeCardId) - 1;
+  if (afterCardId !== undefined && index < 0) return undefined; // unknown anchor: the server decides
+  if (beforeCardId !== undefined && afterCardId === undefined && index < -1) return undefined;
+  const before = others[index]?.position;
+  const after = others[index + 1]?.position;
+  try {
+    return positionBetween(before, after);
+  } catch {
+    return before; // equal neighbour keys cannot be split: sit with the anchor until the server answers
+  }
+}
+
+/**
+ * Optimistic move: the card jumps in the cached snapshot at once and is put back if the request
+ * fails. Unlike the form mutations this one toasts (there is no inline place for the error).
+ */
+export function useMoveCard(bid: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ cardId, ...input }: MoveCardVariables) =>
+      apiFetch<WithBoardVersion<MoveCardResult>>(`/cards/${cardId}/move`, {
+        method: 'POST',
+        body: input,
+        clientMutationId: newMutationId(),
+      }),
+    onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: boardKey(bid) });
+      const previous = queryClient.getQueryData<BoardSnapshot>(boardKey(bid));
+      if (previous) {
+        const position = provisionalPosition(previous.cards, vars);
+        queryClient.setQueryData<BoardSnapshot>(boardKey(bid), {
+          ...previous,
+          cards: previous.cards.map((c) =>
+            c.id === vars.cardId
+              ? { ...c, columnId: vars.toColumnId, position: position ?? c.position }
+              : c,
+          ),
+        });
+      }
+      return { previous };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.previous) queryClient.setQueryData(boardKey(bid), context.previous);
+    },
+    onSuccess: ({ position, boardVersion }, { cardId }) => {
+      queryClient.setQueryData<BoardSnapshot>(boardKey(bid), (s) =>
+        s
+          ? {
+              ...s,
+              cards: s.cards.map((c) => (c.id === cardId ? { ...c, position } : c)),
+              boardVersion: isNewer(boardVersion, s.boardVersion) ? boardVersion : s.boardVersion,
+            }
+          : s,
+      );
+    },
+  });
+}

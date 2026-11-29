@@ -38,6 +38,10 @@ export function serveWorkspaces(
     if (path === '/me' && (init.method ?? 'GET') === 'GET') {
       return { status: 200, body: { ...ME, workspaces } };
     }
+    // The workspace home lists boards: none unless a test says otherwise.
+    if (/^\/workspaces\/[^/]+\/boards$/.test(path) && (init.method ?? 'GET') === 'GET') {
+      return { status: 200, body: [] };
+    }
     return undefined;
   });
   return { fetchMock, workspaces };

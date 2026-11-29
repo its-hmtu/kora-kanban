@@ -18,7 +18,6 @@
     "description": "Create a workspace to start organizing your boards."
   },
   "home": {
-    "boardsPlaceholder": "Boards will appear here.",
     "settings": "Workspace settings",
     "members": "Members"
   },
