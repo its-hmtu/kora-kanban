@@ -12,6 +12,7 @@ import { DomainError } from '../../common/errors/domain-error';
 import type { Locale as DbLocale, OAuthProvider, Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { AuthService } from '../auth/auth.service';
+import { deleteBoardMemberships } from '../boards/board-member-cleanup';
 import { AUTH_USER_SELECT } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { CLOCK, SessionService, type Clock } from '../auth/session.service';
@@ -130,8 +131,8 @@ export class UsersService {
   /**
    * Soft delete that frees the email: in one transaction marks the user deleted, scrubs the email
    * to an unroutable placeholder, drops the password, verification state, linked OAuth accounts,
-   * unused tokens and every workspace membership, so the address (or provider account) can sign up
-   * again as a new user. Then emits a `WorkspaceAccessChangedEvent` for each workspace the user
+   * unused tokens, every workspace membership and every board role, so the address (or provider
+   * account) can sign up again as a new user. Then emits a `WorkspaceAccessChangedEvent` for each workspace the user
    * left, and revokes every session and clears the cookies.
    *
    * Blocked with 409 LAST_OWNER (details `{ workspaces: [{id, name}] }`) while the user is the only
@@ -164,7 +165,7 @@ export class UsersService {
       });
       await tx.oAuthAccount.deleteMany({ where: { userId } });
       await tx.verificationToken.deleteMany({ where: { userId, usedAt: null } });
-      // TODO(US3): delete the user's BoardMember rows.
+      await deleteBoardMemberships(tx, userId);
       return tx.$queryRaw<{ workspaceId: string }[]>`
         DELETE FROM "WorkspaceMember" WHERE "userId" = ${userId}::uuid RETURNING "workspaceId"`;
     });

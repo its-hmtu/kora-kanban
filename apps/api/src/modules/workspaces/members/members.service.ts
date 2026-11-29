@@ -10,6 +10,7 @@ import {
 import { DomainError } from '../../../common/errors/domain-error';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
+import { deleteBoardMemberships } from '../../boards/board-member-cleanup';
 import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
   WorkspaceAccessChangedEvent,
@@ -106,7 +107,7 @@ export class MembersService {
   /**
    * Removes `targetId` from the workspace. Anyone may remove themselves (leave); removing someone
    * else needs "Change roles and remove members", and removing an Owner "Manage Owners". Removing
-   * the last active Owner → 409 LAST_OWNER.
+   * the last active Owner → 409 LAST_OWNER. Their board roles in the workspace go with it.
    */
   async remove(workspaceId: string, callerId: string, targetId: string): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
@@ -126,7 +127,7 @@ export class MembersService {
       await tx.workspaceMember.delete({
         where: { workspaceId_userId: { workspaceId, userId: targetId } },
       });
-      // TODO(US3): delete the user's BoardMember rows in this workspace
+      await deleteBoardMemberships(tx, targetId, workspaceId);
     });
     this.emitAccessChanged(workspaceId, targetId);
   }

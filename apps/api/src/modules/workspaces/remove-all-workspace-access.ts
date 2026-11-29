@@ -1,13 +1,14 @@
 import type { Prisma } from '../../generated/prisma/client';
+import { deleteBoardMemberships } from '../boards/board-member-cleanup';
 import { hasOtherActiveOwner, withActive, type LockedMemberRow } from './member-locks';
 import { WorkspaceAccessChangedEvent } from './workspace-access-changed.event';
 
 /**
  * Inside the caller's transaction, strips `userId` of all workspace access (OAuth takeover of an
  * unverified account, whose workspaces may be an attacker's): deletes the workspaces where it is
- * the only active Owner (everything below cascades), removes its membership everywhere else and
- * revokes every PENDING invitation it sent. Returns the access changes to emit after commit, one
- * per (workspace, former member).
+ * the only active Owner (everything below cascades), removes its membership (and board roles)
+ * everywhere else and revokes every PENDING invitation it sent. Returns the access changes to emit
+ * after commit, one per (workspace, former member).
  *
  * Locks, in order (the member lock protocol, see `member-locks.ts`):
  * 1. the rows of the workspaces it owns, `FOR UPDATE`, ordered by id: workspace deletion takes
@@ -20,7 +21,8 @@ import { WorkspaceAccessChangedEvent } from './workspace-access-changed.event';
  *    (see `member-locks.ts` "Joins");
  * 4. in one statement ordered by `("workspaceId", "userId")`: its own member rows, every Owner row
  *    of those workspaces and every member row of the workspaces it owns; the decisions use only
- *    the rows this returned.
+ *    the rows this returned;
+ * 5. after the deletes, its remaining BoardMember rows (`deleteBoardMemberships`, never a Board).
  */
 export async function removeAllWorkspaceAccess(
   tx: Prisma.TransactionClient,
@@ -65,6 +67,7 @@ export async function removeAllWorkspaceAccess(
     WHERE "userId" = ${userId}::uuid OR "workspaceId" = ANY(${soleOwned}::uuid[])
     RETURNING "workspaceId", "userId"`;
   await tx.workspace.deleteMany({ where: { id: { in: soleOwned } } });
-  // TODO(US3): delete the user's BoardMember rows in the workspaces it is removed from.
+  // Its board roles in the workspaces it is removed from (those of deleted ones cascaded).
+  await deleteBoardMemberships(tx, userId);
   return removed.map((m) => new WorkspaceAccessChangedEvent(m));
 }

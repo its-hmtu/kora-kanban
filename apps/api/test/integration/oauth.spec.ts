@@ -21,7 +21,13 @@ import {
   WorkspaceAccessChangedEvent,
 } from '../../src/modules/workspaces/workspace-access-changed.event';
 import { invitationScanOrder, rewriteInvitation, waitForLockWaiter } from '../setup/db-locks';
-import { addMember, createUser, createWorkspace } from '../setup/factories';
+import {
+  addBoardMember,
+  addMember,
+  createBoard,
+  createUser,
+  createWorkspace,
+} from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
 /** A signed-in-only probe: 200 with the user id, or 401 when the session is not valid. */
@@ -636,6 +642,26 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     for (const wid of [squat.id, other.id, shared.id]) {
       expect((await agent!.get(`${API}/workspaces/${wid}`)).status).toBe(404);
     }
+  });
+
+  it("deletes the squatter's board roles in the workspaces it keeps", async () => {
+    const squatter = await createUser({ emailVerifiedAt: null, passwordHash: 'attacker-hash' });
+    const owner = await createUser();
+    const kept = await createWorkspace({ createdById: owner.id });
+    await addMember(kept.id, owner.id, 'OWNER');
+    await addMember(kept.id, squatter.id, 'MEMBER');
+    const board = await createBoard({ workspaceId: kept.id, createdById: owner.id });
+    await addBoardMember(board.id, owner.id, 'ADMIN');
+    await addBoardMember(board.id, squatter.id, 'ADMIN');
+    const elsewhere = await createBoard();
+    await addBoardMember(elsewhere.id, squatter.id, 'VIEWER');
+
+    await signInWith('google', profile({ email: squatter.email }));
+
+    expect(await prisma.client.boardMember.findMany({ where: { userId: squatter.id } })).toEqual(
+      [],
+    );
+    expect(await prisma.client.boardMember.count({ where: { userId: owner.id } })).toBe(1);
   });
 
   it("leaves a verified account's workspaces alone when it links a provider", async () => {

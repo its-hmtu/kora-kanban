@@ -13,7 +13,13 @@ import {
 } from '../../src/modules/workspaces/workspace-access-changed.event';
 import { WorkspacesService } from '../../src/modules/workspaces/workspaces.service';
 import { waitForLockWaiter } from '../setup/db-locks';
-import { addMember, createUser, createWorkspace } from '../setup/factories';
+import {
+  addBoardMember,
+  addMember,
+  createBoard,
+  createUser,
+  createWorkspace,
+} from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
 const API = '/api/v1';
@@ -378,6 +384,24 @@ describe('DELETE /me (memberships)', () => {
     expect(detail.body.memberCount).toBe(1);
   });
 
+  it("deletes the user's board roles in every workspace", async () => {
+    const user = await createUser();
+    const ws = await workspaceWith(user.id, 'MEMBER');
+    const other = await workspaceWith(user.id, 'ADMIN');
+    const colleague = await createUser();
+    await addMember(ws.id, colleague.id, 'MEMBER');
+    const a = await createBoard({ workspaceId: ws.id });
+    const b = await createBoard({ workspaceId: other.id });
+    await addBoardMember(a.id, user.id, 'ADMIN');
+    await addBoardMember(b.id, user.id, 'VIEWER');
+    await addBoardMember(a.id, colleague.id, 'MEMBER');
+
+    await (await agentFor(user)).delete(`${API}/me`).expect(204);
+
+    expect(await prisma.client.boardMember.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.client.boardMember.count({ where: { userId: colleague.id } })).toBe(1);
+  });
+
   it('keeps the memberships when blocked by LAST_OWNER', async () => {
     const user = await createUser();
     await workspaceWith(user.id, 'OWNER');
@@ -674,6 +698,39 @@ describe('DELETE /workspaces/:wid/members/:uid', () => {
       new WorkspaceAccessChangedEvent({ workspaceId: ws.id, userId: target.id }),
     ]);
     expect((await (await agentFor(target)).get(`${API}/workspaces/${ws.id}`)).status).toBe(404);
+  });
+
+  it("deletes the removed member's board roles in this workspace only", async () => {
+    const { target, ws, agent } = await membersSetup('ADMIN', 'MEMBER');
+    const board = await createBoard({ workspaceId: ws.id });
+    const otherBoard = await createBoard({ workspaceId: ws.id });
+    const elsewhere = await createBoard();
+    await addMember(elsewhere.workspaceId, target.id, 'MEMBER');
+    for (const id of [board.id, otherBoard.id, elsewhere.id]) {
+      await addBoardMember(id, target.id, 'ADMIN');
+    }
+    const stays = await createUser();
+    await addMember(ws.id, stays.id, 'MEMBER');
+    await addBoardMember(board.id, stays.id, 'MEMBER');
+
+    await agent.delete(`${API}/workspaces/${ws.id}/members/${target.id}`).expect(204);
+
+    expect(
+      (await prisma.client.boardMember.findMany({ where: { userId: target.id } })).map(
+        (m) => m.boardId,
+      ),
+    ).toEqual([elsewhere.id]);
+    expect(await prisma.client.boardMember.count({ where: { userId: stays.id } })).toBe(1);
+  });
+
+  it('keeps the board roles when the removal is refused', async () => {
+    const { target, ws, agent } = await membersSetup('ADMIN', 'OWNER');
+    const board = await createBoard({ workspaceId: ws.id });
+    await addBoardMember(board.id, target.id, 'ADMIN');
+    expect((await agent.delete(`${API}/workspaces/${ws.id}/members/${target.id}`)).status).toBe(
+      403,
+    );
+    expect(await prisma.client.boardMember.count({ where: { userId: target.id } })).toBe(1);
   });
 
   it('forbids an Admin to remove an Owner (403)', async () => {
