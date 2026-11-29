@@ -5,8 +5,16 @@
       "title": "No boards yet",
       "description": "Boards organize your cards into columns."
     },
+    "loading": "Loading boards...",
     "loadFailed": "Boards could not be loaded.",
-    "archived": "Archived"
+    "archived": "Archived",
+    "archivedBoards": {
+      "show": "Show archived boards",
+      "hide": "Hide archived boards",
+      "title": "Archived boards",
+      "empty": "No archived boards.",
+      "loadFailed": "Archived boards could not be loaded."
+    }
   },
   "visibility": {
     "PRIVATE": "Private",
@@ -38,6 +46,12 @@
     "archived": "This board is archived and read-only.",
     "columns": "Columns",
     "noColumns": "This board has no columns yet.",
+    "addColumn": {
+      "open": "Add column",
+      "label": "New column name",
+      "submit": "Add column",
+      "cancel": "Cancel"
+    },
     "moveFailed": "The column could not be moved."
   },
   "column": {
@@ -90,7 +104,9 @@
     },
     "menu": {
       "trigger": "Actions for card {{title}}",
-      "moveTo": "Move to..."
+      "moveTo": "Move to...",
+      "archive": "Archive",
+      "archived": "Card {{title}} archived."
     }
   },
   "errors": {

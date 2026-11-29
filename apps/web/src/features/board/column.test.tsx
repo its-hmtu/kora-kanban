@@ -3,6 +3,7 @@ import { DndContext } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithI18n } from '../../../test/i18n';
 import { apiError, resetAuthTestState, stubApi, type Reply } from '../auth/test-helpers';
@@ -14,7 +15,11 @@ import { useBoardSensors } from './board-dnd';
 import { Column } from './column';
 import { BID, card, column, mockBoardLayout, snapshot } from './test-helpers';
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() }, Toaster: () => null }));
+
 beforeEach(() => {
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
   resetAuthTestState();
   mockBoardLayout();
 });
@@ -29,7 +34,15 @@ const CARDS = [
   card('k2', 'c1', 'a1', { title: 'Review spec' }),
 ];
 
-function Harness({ cards, role }: { cards: CardSummary[]; role: 'ADMIN' | 'MEMBER' | 'VIEWER' }) {
+function Harness({
+  cards,
+  role,
+  archived,
+}: {
+  cards: CardSummary[];
+  role: 'ADMIN' | 'MEMBER' | 'VIEWER';
+  archived: boolean;
+}) {
   const sensors = useBoardSensors();
   return (
     <DndContext sensors={sensors}>
@@ -39,7 +52,7 @@ function Harness({ cards, role }: { cards: CardSummary[]; role: 'ADMIN' | 'MEMBE
           column={TODO}
           index={0}
           cards={cards}
-          abilities={boardAbilities(role, false)}
+          abilities={boardAbilities(role, archived)}
           dragType={null}
           activeCardId={null}
           onOpenCard={() => {}}
@@ -54,14 +67,15 @@ function setup(
   {
     cards = CARDS,
     role = 'ADMIN',
-  }: { cards?: CardSummary[]; role?: 'ADMIN' | 'MEMBER' | 'VIEWER' } = {},
+    archived = false,
+  }: { cards?: CardSummary[]; role?: 'ADMIN' | 'MEMBER' | 'VIEWER'; archived?: boolean } = {},
   handler: (path: string, init: RequestInit) => Reply | undefined = () => undefined,
 ) {
   queryClient.setQueryData(boardKey(BID), snapshot());
   const fetchMock = stubApi(handler);
   renderWithI18n(
     <QueryClientProvider client={queryClient}>
-      <Harness cards={cards} role={role} />
+      <Harness cards={cards} role={role} archived={archived} />
     </QueryClientProvider>,
   );
   return { fetchMock, col: screen.getByTestId('column-c1') };
@@ -249,5 +263,79 @@ describe('Column', () => {
     expect(within(col).getByTestId('card-m0')).toBeInTheDocument();
     expect(within(col).queryByTestId('card-m299')).toBeNull();
     expect(col).toHaveTextContent('300 cards');
+  });
+
+  it('the heading (focused when a revealed card never mounts) shows a focus ring', () => {
+    const { col } = setup();
+    const heading = within(col).getByRole('heading', { name: 'To Do' });
+    expect(heading.tabIndex).toBe(-1);
+    // `focus:` rather than `focus-visible:`: the focus is moved there programmatically.
+    expect(heading).toHaveClass('outline-none', 'focus:ring-[3px]');
+  });
+});
+
+describe('Card menu: Archive', () => {
+  const openCardMenu = async (col: HTMLElement, title: string) => {
+    fireEvent.keyDown(within(col).getByRole('button', { name: `Actions for card ${title}` }), {
+      key: 'Enter',
+    });
+    return screen.findByRole('menu');
+  };
+  const archived = (id: string): Reply => ({
+    status: 200,
+    body: {
+      ...card(id, 'c1', 'a0', { title: 'Write spec' }),
+      boardId: BID,
+      description: null,
+      startDate: null,
+      completedAt: null,
+      archivedAt: '2026-02-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      boardVersion: '6',
+    },
+  });
+
+  it('archives the card and confirms with a toast', async () => {
+    const { fetchMock, col } = setup({}, (path, init) =>
+      path === '/cards/k1/archive' && init.method === 'POST' ? archived('k1') : undefined,
+    );
+    const menu = await openCardMenu(col, 'Write spec');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(callsTo(fetchMock, 'POST', '/cards/k1/archive')).toHaveLength(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Card Write spec archived.'));
+    expect(
+      queryClient.getQueryData<{ cards: CardSummary[] }>(boardKey(BID))!.cards.map((c) => c.id),
+    ).toEqual(['k2', 'k3']);
+  });
+
+  it('toasts a refused archive', async () => {
+    setup({}, (path) =>
+      path === '/cards/k1/archive'
+        ? apiError(409, 'CONFLICT', { reason: 'BOARD_ARCHIVED' })
+        : undefined,
+    );
+    const menu = await openCardMenu(screen.getByTestId('column-c1'), 'Write spec');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('This board is archived and read-only.'),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('is offered to a Member', async () => {
+    const { col } = setup({ role: 'MEMBER' });
+    const menu = await openCardMenu(col, 'Write spec');
+    expect(within(menu).getByRole('menuitem', { name: 'Archive' })).toBeInTheDocument();
+  });
+
+  it('is not offered to a Viewer', () => {
+    const { col } = setup({ role: 'VIEWER' });
+    expect(within(col).queryByRole('button', { name: /^Actions for card/ })).toBeNull();
+  });
+
+  it('is not offered on an archived board', () => {
+    const { col } = setup({ archived: true });
+    expect(within(col).queryByRole('button', { name: /^Actions for card/ })).toBeNull();
   });
 });

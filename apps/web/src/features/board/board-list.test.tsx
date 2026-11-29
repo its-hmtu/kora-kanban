@@ -59,6 +59,69 @@ describe('board list', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Boards could not be loaded');
   });
 
+  it('shows a loading state while the list loads', async () => {
+    const { fetchMock } = serve('OWNER', []);
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+      url.endsWith('/workspaces/id-acme/boards')
+        ? new Promise<Response>(() => {})
+        : fetchMock(url, init),
+    );
+    renderAt('/w/acme');
+    const home = await screen.findByTestId('workspace-home');
+    expect(within(home).getByText('Loading boards...')).toBeInTheDocument();
+    expect(within(home).queryByText('No boards yet')).toBeNull();
+  });
+
+  it('lists archived boards on request, linking to their page', async () => {
+    const { fetchMock } = serve('OWNER', [board('b1', 'Roadmap')], (path) =>
+      path === '/workspaces/id-acme/boards?archived=true'
+        ? {
+            status: 200,
+            body: [board('b7', 'Old plan', { archivedAt: '2026-02-01T00:00:00.000Z' })],
+          }
+        : undefined,
+    );
+    renderAt('/w/acme');
+    const home = await screen.findByTestId('workspace-home');
+    await within(home).findByRole('link', { name: /Roadmap/ });
+    // Not loaded until asked for.
+    expect(callsTo(fetchMock, 'GET', '/boards?archived=true')).toHaveLength(0);
+    const toggle = within(home).getByRole('button', { name: 'Show archived boards' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    const archived = await within(home).findByRole('region', { name: 'Archived boards' });
+    const link = await within(archived).findByRole('link', { name: /Old plan/ });
+    expect(link).toHaveAttribute('href', '/b/b7');
+    expect(within(home).getByRole('button', { name: 'Hide archived boards' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    fireEvent.click(within(home).getByRole('button', { name: 'Hide archived boards' }));
+    expect(within(home).queryByRole('region', { name: 'Archived boards' })).toBeNull();
+  });
+
+  it('says so when there are no archived boards', async () => {
+    serve('MEMBER', [board('b1', 'Roadmap')], (path) =>
+      path === '/workspaces/id-acme/boards?archived=true' ? { status: 200, body: [] } : undefined,
+    );
+    renderAt('/w/acme');
+    fireEvent.click(await screen.findByRole('button', { name: 'Show archived boards' }));
+    expect(await screen.findByText('No archived boards.')).toBeInTheDocument();
+  });
+
+  it('shows an error when the archived list fails to load', async () => {
+    serve('MEMBER', [board('b1', 'Roadmap')], (path) =>
+      path === '/workspaces/id-acme/boards?archived=true'
+        ? apiError(429, 'RATE_LIMITED')
+        : undefined,
+    );
+    renderAt('/w/acme');
+    fireEvent.click(await screen.findByRole('button', { name: 'Show archived boards' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Archived boards could not be loaded.',
+    );
+  });
+
   it('hides Create board from a Viewer', async () => {
     serve('VIEWER', [board('b1', 'Roadmap')]);
     renderAt('/w/acme');

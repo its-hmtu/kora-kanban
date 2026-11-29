@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/api-client';
 import { boardAbilities } from './abilities';
+import { AddColumn } from './add-column';
 import { deleteBoardMutationKey, useBoard, useMoveCard, useUpdateColumn } from './api';
 import {
   boardAnnouncements,
@@ -234,6 +235,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
           {columns.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t('view.noColumns')}</p>
           ) : null}
+          {abilities.writeColumns ? <AddColumn boardId={boardId} /> : null}
         </div>
         <DragOverlay>
           {activeCard ? (

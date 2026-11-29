@@ -14,11 +14,12 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 import { GripVertical, Plus } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { BoardAbilities } from './abilities';
-import { useArchiveColumn, useCreateCard, useUpdateColumn } from './api';
+import { useArchiveCard, useArchiveColumn, useCreateCard, useUpdateColumn } from './api';
 import type { DragData } from './board-dnd';
 import { CardMenu } from './card-menu';
 import { CardTile } from './card-tile';
@@ -170,7 +171,8 @@ export function Column({
             id={headingId}
             tabIndex={-1}
             aria-label={column.name}
-            className="min-w-0 flex-1 truncate text-sm font-semibold"
+            // `focus:`, not `focus-visible:`: the focus is moved here programmatically.
+            className="focus:ring-ring/50 min-w-0 flex-1 truncate rounded-sm text-sm font-semibold outline-none focus:ring-[3px]"
           >
             {abilities.writeColumns ? (
               <button
@@ -207,6 +209,7 @@ export function Column({
         </p>
       ) : null}
       <CardList
+        boardId={boardId}
         column={column}
         cards={cards}
         abilities={abilities}
@@ -285,7 +288,14 @@ function RenameInput({ name, pending, onSave, onCancel, onInvalid }: RenameInput
 
 type CardListProps = Pick<
   ColumnProps,
-  'column' | 'cards' | 'abilities' | 'dragType' | 'activeCardId' | 'onOpenCard' | 'onMoveCard'
+  | 'boardId'
+  | 'column'
+  | 'cards'
+  | 'abilities'
+  | 'dragType'
+  | 'activeCardId'
+  | 'onOpenCard'
+  | 'onMoveCard'
 > & {
   reveal: CardReveal | null;
   /** `found`: whether the card's tile was focused. */
@@ -299,6 +309,7 @@ type CardListProps = Pick<
  * visible card, or at the end via the list itself.
  */
 function CardList({
+  boardId,
   column,
   cards,
   abilities,
@@ -393,6 +404,7 @@ function CardList({
                 style={{ transform: `translateY(${row.start}px)` }}
               >
                 <CardRow
+                  boardId={boardId}
                   card={card}
                   abilities={abilities}
                   dragType={dragType}
@@ -408,17 +420,32 @@ function CardList({
   );
 }
 
-/** A card tile with its actions menu (Move to...) for those who can move cards. */
+/**
+ * A card tile with its actions menu: "Move to..." for those who can move cards, "Archive" for
+ * those who can archive them (neither on an archived board).
+ */
 function CardRow({
+  boardId,
   card,
   abilities,
   dragType,
   onOpenCard,
   onMoveCard,
-}: Pick<ColumnProps, 'abilities' | 'dragType' | 'onOpenCard' | 'onMoveCard'> & {
+}: Pick<ColumnProps, 'boardId' | 'abilities' | 'dragType' | 'onOpenCard' | 'onMoveCard'> & {
   card: CardSummary;
 }) {
+  const { t } = useTranslation('board');
   const [menuOpen, setMenuOpen] = useState(false);
+  const archive = useArchiveCard(boardId);
+  const hasMenu = abilities.writeCards || abilities.archiveCards;
+  const archiveCard = async (target: CardSummary) => {
+    try {
+      await archive.mutateAsync(target.id);
+      toast.success(t('card.menu.archived', { title: target.title }));
+    } catch (err) {
+      toast.error(boardFailure(err, t));
+    }
+  };
   return (
     <>
       <CardTile
@@ -426,10 +453,16 @@ function CardRow({
         disabled={!abilities.writeCards}
         dropDisabled={dragType === 'column'}
         onOpen={onOpenCard}
-        onMenu={abilities.writeCards ? () => setMenuOpen(true) : undefined}
+        onMenu={hasMenu ? () => setMenuOpen(true) : undefined}
       />
-      {abilities.writeCards ? (
-        <CardMenu card={card} open={menuOpen} onOpenChange={setMenuOpen} onMoveTo={onMoveCard} />
+      {hasMenu ? (
+        <CardMenu
+          card={card}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          onMoveTo={abilities.writeCards ? onMoveCard : undefined}
+          onArchive={abilities.archiveCards ? (c) => void archiveCard(c) : undefined}
+        />
       ) : null}
     </>
   );

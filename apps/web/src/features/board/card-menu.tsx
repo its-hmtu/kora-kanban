@@ -13,7 +13,10 @@ interface CardMenuProps {
   card: CardSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onMoveTo: (cardId: string) => void;
+  /** "Move to..." (omitted for those who cannot move cards). */
+  onMoveTo?: (cardId: string) => void;
+  /** "Archive" (omitted for those who cannot archive cards). */
+  onArchive?: (card: CardSummary) => void;
 }
 
 /**
@@ -21,7 +24,7 @@ interface CardMenuProps {
  * open handlers). It opens from its button, from the tile's context-menu key or Shift+F10, and
  * from a right click.
  */
-export function CardMenu({ card, open, onOpenChange, onMoveTo }: CardMenuProps) {
+export function CardMenu({ card, open, onOpenChange, onMoveTo, onArchive }: CardMenuProps) {
   const { t } = useTranslation('board');
   return (
     // Not modal, so the dialog an item opens gets the focus and pointer cleanly.
@@ -37,9 +40,16 @@ export function CardMenu({ card, open, onOpenChange, onMoveTo }: CardMenuProps) 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => onMoveTo(card.id)}>
-          {t('card.menu.moveTo')}
-        </DropdownMenuItem>
+        {onMoveTo ? (
+          <DropdownMenuItem onSelect={() => onMoveTo(card.id)}>
+            {t('card.menu.moveTo')}
+          </DropdownMenuItem>
+        ) : null}
+        {onArchive ? (
+          <DropdownMenuItem onSelect={() => onArchive(card)}>
+            {t('card.menu.archive')}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

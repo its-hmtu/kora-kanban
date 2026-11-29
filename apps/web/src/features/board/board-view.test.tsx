@@ -181,3 +181,94 @@ describe('board page', () => {
     await waitFor(() => expect(columnTitles()).toEqual(['Done', 'To Do']));
   });
 });
+
+describe('Add column', () => {
+  const created = (id: string, name: string, position: string): Reply => ({
+    status: 201,
+    body: { id, name, position, category: 'TODO', boardVersion: '6' },
+  });
+
+  it('adds a column at the end of the row: Enter submits, the editor stays open for the next', async () => {
+    const f = serve(snapshot(), (path, init) =>
+      path === `/boards/${BID}/columns` && init.method === 'POST'
+        ? created('c3', 'Review', 'a2')
+        : undefined,
+    );
+    renderAt(`/b/${BID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add column' }));
+    const input = screen.getByRole('textbox', { name: 'New column name' });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: '  Review ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(callsTo(f, 'POST', `/boards/${BID}/columns`)).toHaveLength(1));
+    // No anchor: the API appends it after the last column.
+    expect(sentBody(f, 'POST', `/boards/${BID}/columns`)).toEqual({ name: 'Review' });
+    await waitFor(() => expect(columnTitles()).toEqual(['To Do', 'Done', 'Review']));
+    expect(input).toHaveValue('');
+  });
+
+  it('Escape cancels without a request', async () => {
+    const f = serve(snapshot());
+    renderAt(`/b/${BID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add column' }));
+    const input = screen.getByRole('textbox', { name: 'New column name' });
+    fireEvent.change(input, { target: { value: 'Review' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'New column name' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add column' })).toHaveFocus();
+    expect(callsTo(f, 'POST', `/boards/${BID}/columns`)).toHaveLength(0);
+  });
+
+  it('rejects an empty name without a request', async () => {
+    const f = serve(snapshot());
+    renderAt(`/b/${BID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add column' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'New column name' }), { key: 'Enter' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a column name.');
+    expect(callsTo(f, 'POST', `/boards/${BID}/columns`)).toHaveLength(0);
+  });
+
+  it('shows a refused add inline and keeps the name', async () => {
+    serve(snapshot(), (path) =>
+      path === `/boards/${BID}/columns` ? apiError(500, 'INTERNAL') : undefined,
+    );
+    renderAt(`/b/${BID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add column' }));
+    const input = screen.getByRole('textbox', { name: 'New column name' });
+    fireEvent.change(input, { target: { value: 'Review' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
+    expect(input).toHaveValue('Review');
+  });
+
+  it('is offered in the empty state of a board without columns', async () => {
+    const f = serve(snapshot({ columns: [], cards: [] }), (path, init) =>
+      path === `/boards/${BID}/columns` && init.method === 'POST'
+        ? created('c1', 'To Do', 'a0')
+        : undefined,
+    );
+    renderAt(`/b/${BID}`);
+    expect(await screen.findByText('This board has no columns yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add column' }));
+    const input = screen.getByRole('textbox', { name: 'New column name' });
+    fireEvent.change(input, { target: { value: 'To Do' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(callsTo(f, 'POST', `/boards/${BID}/columns`)).toHaveLength(1));
+    await waitFor(() => expect(columnTitles()).toEqual(['To Do']));
+    expect(screen.queryByText('This board has no columns yet.')).toBeNull();
+  });
+
+  it('is not offered to a Viewer', async () => {
+    serve(snapshot({ myRole: 'VIEWER' }));
+    renderAt(`/b/${BID}`);
+    await screen.findByTestId('card-k1');
+    expect(screen.queryByRole('button', { name: 'Add column' })).toBeNull();
+  });
+
+  it('is not offered on an archived board', async () => {
+    serve(snapshot({ archived: true }));
+    renderAt(`/b/${BID}`);
+    await screen.findByTestId('card-k1');
+    expect(screen.queryByRole('button', { name: 'Add column' })).toBeNull();
+  });
+});
