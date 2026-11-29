@@ -12,7 +12,7 @@ import type { Env } from '../config/env';
 export class PrismaService implements OnModuleInit, OnModuleDestroy {
   readonly client: PrismaClient;
 
-  constructor(@Inject(APP_CONFIG) config: Env) {
+  constructor(@Inject(APP_CONFIG) config: Pick<Env, 'DATABASE_URL'>) {
     this.client = new PrismaClient({
       adapter: new PrismaPg({ connectionString: config.DATABASE_URL }),
     });
