@@ -62,8 +62,11 @@ export function CardTile({ card, disabled = false, dropDisabled = false, onOpen 
       ref={setNodeRef}
       data-testid={`card-${card.id}`}
       {...attributes}
-      // The tile stays operable (it opens) even when it cannot be dragged.
+      // The tile stays operable (it opens) even when it cannot be dragged; then it is a plain
+      // button, without the sortable role description and drag instructions.
       aria-disabled={undefined}
+      aria-roledescription={disabled ? undefined : attributes['aria-roledescription']}
+      aria-describedby={disabled ? undefined : attributes['aria-describedby']}
       {...listeners}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && !active) {

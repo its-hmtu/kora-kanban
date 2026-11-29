@@ -1,6 +1,6 @@
-import { DndContext, type DragStartEvent } from '@dnd-kit/core';
+import { DndContext, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithI18n } from '../../../test/i18n';
 import { useBoardSensors } from './board-dnd';
@@ -15,10 +15,11 @@ function Harness(props: {
   disabled?: boolean;
   onOpen: (id: string) => void;
   onDragStart: (e: DragStartEvent) => void;
+  onDragEnd?: (e: DragEndEvent) => void;
 }) {
   const sensors = useBoardSensors();
   return (
-    <DndContext sensors={sensors} onDragStart={props.onDragStart}>
+    <DndContext sensors={sensors} onDragStart={props.onDragStart} onDragEnd={props.onDragEnd}>
       <SortableContext items={['k1']}>
         <div data-column-index="0">
           <div data-index="0">
@@ -34,8 +35,11 @@ const setup = (disabled = false) => {
   mockBoardLayout();
   const onOpen = vi.fn();
   const onDragStart = vi.fn();
-  renderWithI18n(<Harness disabled={disabled} onOpen={onOpen} onDragStart={onDragStart} />);
-  return { onOpen, onDragStart, el: screen.getByTestId('card-k1') };
+  const onDragEnd = vi.fn();
+  renderWithI18n(
+    <Harness disabled={disabled} onOpen={onOpen} onDragStart={onDragStart} onDragEnd={onDragEnd} />,
+  );
+  return { onOpen, onDragStart, onDragEnd, el: screen.getByTestId('card-k1') };
 };
 
 describe('CardTile', () => {
@@ -89,5 +93,33 @@ describe('CardTile', () => {
     expect(onDragStart).not.toHaveBeenCalled();
     fireEvent.keyDown(el, { key: 'Enter', code: 'Enter' });
     expect(onOpen).toHaveBeenCalledWith('k1');
+  });
+
+  it('does not drop on Tab; only Space drops', async () => {
+    const { el, onDragEnd } = setup();
+    // dnd-kit reports the drop asynchronously.
+    const press = async (code: string) =>
+      act(async () => {
+        fireEvent.keyDown(document.activeElement ?? window, { code });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    el.focus();
+    await press('Space');
+    await press('Tab');
+    expect(onDragEnd).not.toHaveBeenCalled();
+    await press('Space');
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('describes itself as sortable only when it can be dragged', () => {
+    let { el } = setup();
+    expect(el).toHaveAttribute('aria-roledescription', 'sortable');
+    expect(el).toHaveAttribute('aria-describedby');
+    cleanup();
+    ({ el } = setup(true));
+    expect(el).not.toHaveAttribute('aria-roledescription');
+    expect(el).not.toHaveAttribute('aria-describedby');
+    expect(el).not.toHaveAttribute('aria-disabled');
+    expect(el.tabIndex).toBe(0);
   });
 });

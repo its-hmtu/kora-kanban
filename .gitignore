@@ -12,3 +12,6 @@ test-results
 .DS_Store
 apps/api/src/generated
 dist-worker
+
+# TanStack Router plugin temp files
+.tanstack/

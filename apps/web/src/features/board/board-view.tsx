@@ -20,6 +20,7 @@ import { useBoard, useMoveCard, useUpdateColumn } from './api';
 import {
   boardAnnouncements,
   boardCollisionDetection,
+  isBelow,
   planCardMove,
   planColumnMove,
   useBoardSensors,
@@ -147,8 +148,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
       const lists: CardLists = Object.fromEntries(
         Object.entries(cardsByColumn).map(([id, cards]) => [id, cards.map((c) => c.id)]),
       );
-      const moved = dragged.rect.current.translated;
-      const below = !!moved && moved.top > over.rect.top + over.rect.height / 2;
+      const below = isBelow(dragged.rect.current.translated, over.rect);
       const plan = planCardMove(lists, String(dragged.id), drop, below);
       if (plan) moveCard.mutate(plan);
     } else if (kind === 'column' && target?.type === 'column') {

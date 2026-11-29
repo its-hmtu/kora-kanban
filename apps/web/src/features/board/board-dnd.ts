@@ -1,4 +1,5 @@
 import {
+  closestCenter,
   closestCorners,
   KeyboardSensor,
   PointerSensor,
@@ -30,14 +31,14 @@ export type CardDropTarget =
 /**
  * Pointer drags start after 5px of movement, so a click still opens a card. Keyboard drags start
  * on Space only (Enter opens the card), move with the arrow keys between sortable neighbours and
- * end on Space (or Tab), Escape cancels.
+ * end on Space; Escape cancels. Tab does not drop (the instructions name only Space and Escape).
  */
 export function useBoardSensors() {
   return useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Tab'] },
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space'] },
     }),
   );
 }
@@ -102,18 +103,44 @@ export function planColumnMove(
 
 /**
  * Pointer drags hit what is under the pointer, keyboard drags (no pointer) the closest corners.
- * Cards win over the column body around them. Droppables of the other kind are disabled during a
- * drag, so a card never lands on a column handle and a column never on a card.
+ * Cards win over the column body around them. When only a column body is hit while the pointer is
+ * level with that column's cards (the gap between two cards), the closest of those cards wins, so
+ * a release between cards lands there rather than at the end of the column; below the last
+ * rendered card, and in an empty column, the body stays the target (append). Droppables of the
+ * other kind are disabled during a drag, so a card never lands on a column handle and a column
+ * never on a card.
  */
 export const boardCollisionDetection: CollisionDetection = (args) => {
   const within = pointerWithin(args);
   const hits = within.length > 0 ? within : closestCorners(args);
-  const isCard = (id: UniqueIdentifier) =>
-    (args.droppableContainers.find((d) => d.id === id)?.data.current as DragData | undefined)
-      ?.type === 'card';
-  const cards = hits.filter((hit) => isCard(hit.id));
-  return cards.length > 0 ? cards : hits;
+  const dataOf = (id: UniqueIdentifier) =>
+    args.droppableContainers.find((d) => d.id === id)?.data.current as DragData | undefined;
+  const cards = hits.filter((hit) => dataOf(hit.id)?.type === 'card');
+  if (cards.length > 0) return cards;
+  const body = hits.map((hit) => dataOf(hit.id)).find((data) => data?.type === 'column-body');
+  if (body?.type !== 'column-body' || !args.pointerCoordinates) return hits;
+  const columnCards = args.droppableContainers.filter((d) => {
+    const data = d.data.current as DragData | undefined;
+    return data?.type === 'card' && data.columnId === body.columnId;
+  });
+  const lastBottom = Math.max(
+    ...columnCards.map((d) => args.droppableRects.get(d.id)?.bottom ?? -Infinity),
+  );
+  if (args.pointerCoordinates.y > lastBottom) return hits;
+  const [closest] = closestCenter({ ...args, droppableContainers: columnCards });
+  return closest ? [closest] : hits;
 };
+
+/**
+ * Whether a card dropped on `over` goes after it: the dragged rect's centre is below the
+ * target's centre. No rect (not measured) counts as above.
+ */
+export function isBelow(
+  dragged: { top: number; height: number } | null,
+  over: { top: number; height: number },
+): boolean {
+  return !!dragged && dragged.top + dragged.height / 2 > over.top + over.height / 2;
+}
 
 /** What the announcements need to name things; read at announcement time. */
 export interface BoardNames {
