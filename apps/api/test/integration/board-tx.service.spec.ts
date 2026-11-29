@@ -340,6 +340,51 @@ describe('BoardTxService', () => {
     expect(ran).toBe(true);
   });
 
+  it('runs beforeBoardLock in the transaction before taking the board lock', async () => {
+    const actor = await createUser();
+    const board = await createBoard();
+    const prisma = await getPrisma();
+    let release!: () => void;
+    const held = prisma.client.$transaction(async (t) => {
+      await t.$queryRaw`SELECT 1 FROM "Board" WHERE "id" = ${board.id}::uuid FOR UPDATE`;
+      await new Promise<void>((resolve) => (release = resolve));
+    });
+    const order: string[] = [];
+    const pending = tx.run(
+      board.id,
+      actor.id,
+      null,
+      async () => {
+        order.push('fn');
+        return { result: null, activity: [note()], events: [] };
+      },
+      {
+        beforeBoardLock: async (t) => {
+          order.push('before');
+          await t.$executeRaw`UPDATE "User" SET "name" = 'Locked first' WHERE "id" = ${actor.id}::uuid`;
+        },
+      },
+    );
+    await waitForLockWaiter(1, '%"Board"%');
+    expect(order).toEqual(['before']);
+    release();
+    await held;
+    await pending;
+    expect(order).toEqual(['before', 'fn']);
+    // Same transaction: committed with the mutation, rolled back with it.
+    const nameOf = async () =>
+      (await prisma.client.user.findUniqueOrThrow({ where: { id: actor.id } })).name;
+    expect(await nameOf()).toBe('Locked first');
+    await expect(
+      tx.run(board.id, actor.id, null, () => Promise.reject(new Error('boom')), {
+        beforeBoardLock: async (t) => {
+          await t.$executeRaw`UPDATE "User" SET "name" = 'Rolled back' WHERE "id" = ${actor.id}::uuid`;
+        },
+      }),
+    ).rejects.toThrow('boom');
+    expect(await nameOf()).toBe('Locked first');
+  });
+
   it('a concurrent duplicate replays the original even when fn would fail on the new state', async () => {
     const actor = await createUser();
     const board = await createBoard();

@@ -113,3 +113,22 @@ export interface BoardSnapshot {
   /** bigint as a decimal string, e.g. `"1042"`. */
   boardVersion: string;
 }
+
+/** A board mutation's response: the result plus the board version the change produced. */
+export type WithBoardVersion<T> = T & { boardVersion: string };
+
+export interface ArchivedColumnDto extends ColumnDto {
+  /** ISO timestamp. */
+  archivedAt: string;
+}
+
+export interface ArchivedCardDto extends CardSummary {
+  /** ISO timestamp. */
+  archivedAt: string;
+}
+
+/** `GET /boards/:bid/archive-items`: archived columns and cards, most recently archived first. */
+export interface BoardArchiveItems {
+  columns: ArchivedColumnDto[];
+  cards: ArchivedCardDto[];
+}

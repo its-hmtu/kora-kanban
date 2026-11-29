@@ -28,6 +28,22 @@ import type { Prisma } from '../../generated/prisma/client';
  * wait for a Board row lock (BoardMember cleanup on account deletion: delete the rows without
  * locking their Board).
  *
+ * Board mutations that depend on a workspace membership take it in the global order:
+ * - Board creation (`BoardsService.create`): workspace `FOR KEY SHARE` → creator's User
+ *   `FOR KEY SHARE` → creator's member row `FOR SHARE` → the Board insert.
+ * - Board role assignment (`BoardMembersService.setRole`, through BoardTxService's
+ *   `beforeBoardLock`): target's User `FOR KEY SHARE` → target's member row `FOR SHARE` → Board
+ *   `FOR UPDATE` → the BoardMember upsert.
+ * So no board mutation waits for a member row while holding a Board row (workspace deletion and
+ * the OAuth takeover hold member rows while their cascade deletes Boards).
+ * - BoardMember cleanup (`deleteBoardMemberships`: member removal and leave, `DELETE /me`, OAuth
+ *   takeover): after the member rows, the user's BoardMember rows `FOR UPDATE` ordered by board
+ *   id, never their Board. A board mutation holding a Board may lock one of those rows (a role
+ *   removal, a board delete's cascade); the only User row it then waits for is its actor's (the
+ *   activity insert), so a role removal takes the actor's User `FOR KEY SHARE` before the Board
+ *   (`BoardMembersService.remove`): the actor's own `DELETE /me` holds that row while it deletes
+ *   their board roles.
+ *
  * Within a table, a statement that locks several rows takes them in key order, in a single
  * statement `ORDER BY` the key and `FOR UPDATE`/`FOR SHARE`: workspaces and invitations by
  * `"id"`, member rows by `("workspaceId", "userId")`. A plain multi-row UPDATE or DELETE locks in

@@ -55,6 +55,12 @@ export interface BoardTxOptions {
   operation?: string;
   /** HTTP status of the response, stored so a replay answers with the same one. Default 200. */
   status?: number;
+  /**
+   * `run()` only: takes the row locks that the global lock order (`member-locks.ts`) puts before
+   * the Board row (User, WorkspaceMember), in the same transaction, after the clientMutationId
+   * claim and before the Board lock. What it reads under those locks stays valid for `fn`.
+   */
+  beforeBoardLock?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 export interface BoardTxResult<T> {
@@ -123,6 +129,7 @@ export class BoardTxService {
     options: BoardTxOptions = {},
   ): Promise<BoardTxResult<T>> {
     return this.execute(boardId, actorId, clientMutationId, options, async (tx) => {
+      await options.beforeBoardLock?.(tx);
       const locked = await tx.$queryRaw<unknown[]>`
         SELECT 1 FROM "Board" WHERE "id" = ${boardId}::uuid FOR UPDATE`;
       if (locked.length === 0) throw new DomainError(ErrorCode.NOT_FOUND, 404);

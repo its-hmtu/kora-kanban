@@ -85,6 +85,17 @@ const ROWS: Row[] = [
     ],
   },
   {
+    row: 'Create boards',
+    allowed: ['OWNER', 'ADMIN', 'MEMBER'],
+    actions: [
+      {
+        name: 'POST /workspaces/:wid/boards',
+        ok: 201,
+        run: (a, c) => a.post(`${API}/workspaces/${c.wid}/boards`).send({ name: 'Roadmap' }),
+      },
+    ],
+  },
+  {
     row: 'Invite members (as Member or Viewer)',
     allowed: ['OWNER', 'ADMIN'],
     actions: [
@@ -193,7 +204,7 @@ const ROWS: Row[] = [
 
 /** What the action must have changed when it succeeded, and left alone when it was refused. */
 async function snapshot(ctx: Ctx) {
-  const [workspace, members, invitations] = await Promise.all([
+  const [workspace, members, invitations, boards] = await Promise.all([
     prisma.client.workspace.findUnique({ where: { id: ctx.wid }, select: { name: true } }),
     prisma.client.workspaceMember.findMany({
       where: { workspaceId: ctx.wid },
@@ -205,8 +216,9 @@ async function snapshot(ctx: Ctx) {
       select: { id: true, status: true },
       orderBy: { id: 'asc' },
     }),
+    prisma.client.board.findMany({ where: { workspaceId: ctx.wid }, select: { id: true } }),
   ]);
-  return { workspace, members, invitations };
+  return { workspace, members, invitations, boards };
 }
 
 describe.each(ROWS)('$row', ({ allowed, actions }) => {
@@ -243,7 +255,6 @@ describe.each(ROWS)('$row', ({ allowed, actions }) => {
 });
 
 describe('rows without a route yet', () => {
-  it.todo('Create boards — POST /workspaces/:wid/boards (Phase 5, US3)');
   it.todo('Manage integrations and webhooks (Phase 16, US14)');
   it.todo('Manage workspace templates, Members their own only (Phase 15, US13)');
   it.todo('Import a board (Phase 17, US15)');
