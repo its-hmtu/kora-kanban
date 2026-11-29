@@ -10,6 +10,31 @@ import type { Prisma } from '../../generated/prisma/client';
  * returned. Postgres re-checks a row that changed while
  * the statement waited for it, so the returned roles are the committed ones; an Owner row the
  * statement did not lock is ignored, which can only make the "≥ 1 Owner" check stricter.
+ *
+ * Global order. Every transaction takes the rows it needs in this order (skipping what it does
+ * not need), so no two of them wait for each other in a cycle:
+ *
+ *   Workspace → Invitation → User → WorkspaceMember
+ *
+ * - Joins (`InvitationsService.accept`): workspace `FOR KEY SHARE` → invite `FOR UPDATE` → the
+ *   accepting user `FOR SHARE` (`lockUserForMembership`) → the inviter's member row `FOR SHARE`
+ *   (an invite is only valid while its inviter may still issue it) → the membership insert.
+ *   Workspace creation: user → insert. Invite creation: workspace → inviter user → inviter's
+ *   member row, all shared; it may then revoke a same-address invite and so wait for an accept
+ *   of it, which never waits for the creation (its locks on those rows are shared too).
+ * - `DELETE /me`: user `FOR UPDATE` → member rows (`lockSoleOwnedWorkspaces`). Member role
+ *   changes, removals and leaves: member rows only (`withActive` reads users without locking).
+ *   Neither ever waits on an Invitation (or a User) row while holding member rows, so an accept
+ *   holding an invite and waiting for an inviter's member row always gets it once they commit.
+ * - Workspace deletion: workspace `FOR UPDATE` first, then the cascade (members, invitations).
+ * - OAuth takeover (`removeAllWorkspaceAccess`): owned workspaces `FOR UPDATE` → user
+ *   `FOR NO KEY UPDATE` → its PENDING invitations (revoked) → member rows. The invitations come
+ *   after the user row (not before, as the global order would have it) so that no invite created
+ *   meanwhile survives. Accepted consequence: if the squatter itself accepts one of its own
+ *   invites during the takeover, the accept holds that invite and waits for the squatter's user
+ *   row while the takeover holds the user row and waits for the invite; Postgres aborts one of
+ *   the two (deadlock, a 500 for the accept or a failed OAuth login that can simply be retried).
+ *   Only the attacker can trigger it, against itself.
  */
 export interface LockedMemberRow {
   workspaceId: string;
@@ -69,8 +94,9 @@ export async function assertSessionActive(
  * account is deleted or the request's session (`sessionId`) was revoked meanwhile. `DELETE /me`
  * (`FOR UPDATE`) and the OAuth takeover (`FOR NO KEY UPDATE`, which also deletes the sessions)
  * lock that row first, so either the insert waits and then sees the change, or the other side
- * waits and then sees (and locks) the new membership. Returns the user's (committed) email and
- * verification time. Invite creation uses it too, for the inviter (see `InvitationsService.create`).
+ * waits and then sees (and locks) the new membership. Take it before any member row (see the
+ * global order above). Returns the user's (committed) email and verification time. Invite
+ * creation uses it too, for the inviter (see `InvitationsService.create`).
  */
 export async function lockUserForMembership(
   tx: Prisma.TransactionClient,

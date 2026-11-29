@@ -70,6 +70,14 @@ export interface InvitationDto {
   invitedBy: { id: string; name: string };
 }
 
+/** `POST /invitations/:token/accept`: an existing member keeps their role (`alreadyMember`). */
+export interface AcceptInvitationResult {
+  workspace: WorkspaceSummary;
+  alreadyMember: boolean;
+  /** The caller's role in the workspace now (`workspace.role`). */
+  role: WorkspaceRole;
+}
+
 export interface InvitationPreview {
   workspace: { name: string };
   inviter: { name: string };

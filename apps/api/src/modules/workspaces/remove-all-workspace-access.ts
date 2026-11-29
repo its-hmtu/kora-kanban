@@ -13,8 +13,10 @@ import { WorkspaceAccessChangedEvent } from './workspace-access-changed.event';
  * 1. the rows of the workspaces it owns, `FOR UPDATE`, ordered by id: workspace deletion takes
  *    that row before its member rows, and joins take it (`FOR KEY SHARE`) before the user row;
  * 2. the user row `FOR NO KEY UPDATE`, so a membership insert (`lockUserForMembership`, `FOR SHARE`)
- *    either commits first and is seen below, or waits for this transaction;
- * 3. in one statement ordered by `("workspaceId", "userId")`: its own member rows, every Owner row
+ *    or an invite creation either commits first and is seen below, or waits for this transaction;
+ * 3. the PENDING invitations it sent (revoked here, before any member row: an accept holds its
+ *    invitation row while it waits for the inviter's member row, see `member-locks.ts` "Joins");
+ * 4. in one statement ordered by `("workspaceId", "userId")`: its own member rows, every Owner row
  *    of those workspaces and every member row of the workspaces it owns; the decisions use only
  *    the rows this returned.
  */
@@ -30,6 +32,10 @@ export async function removeAllWorkspaceAccess(
     ORDER BY "id"
     FOR UPDATE`;
   await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId}::uuid FOR NO KEY UPDATE`;
+  await tx.invitation.updateMany({
+    where: { invitedById: userId, status: 'PENDING' },
+    data: { status: 'REVOKED' },
+  });
   const rows = await tx.$queryRaw<LockedMemberRow[]>`
     SELECT "workspaceId", "userId", "role"::text AS "role" FROM "WorkspaceMember"
     WHERE "userId" = ${userId}::uuid
@@ -52,9 +58,6 @@ export async function removeAllWorkspaceAccess(
     WHERE "userId" = ${userId}::uuid OR "workspaceId" = ANY(${soleOwned}::uuid[])
     RETURNING "workspaceId", "userId"`;
   await tx.workspace.deleteMany({ where: { id: { in: soleOwned } } });
-  await tx.invitation.updateMany({
-    where: { invitedById: userId, status: 'PENDING' },
-    data: { status: 'REVOKED' },
-  });
+  // TODO(US3): delete the user's BoardMember rows in the workspaces it is removed from.
   return removed.map((m) => new WorkspaceAccessChangedEvent(m));
 }

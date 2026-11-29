@@ -3,15 +3,17 @@ import {
   ErrorCode,
   hasWorkspacePermission,
   uuid,
+  type AcceptInvitationResult,
   type CreateInvitationInput,
   type InvitationDto,
   type InvitationPreview,
+  type InvitationStatus,
   type WorkspaceRole,
-  type WorkspaceSummary,
 } from '@kora/shared';
 import { resolveLocale } from '../../../common/i18n/messages';
 import { DomainError } from '../../../common/errors/domain-error';
 import type { Prisma } from '../../../generated/prisma/client';
+import type { InvitationStatus as DbInvitationStatus } from '../../../generated/prisma/enums';
 import { APP_CONFIG } from '../../../infra/config/config.module';
 import type { Env } from '../../../infra/config/env';
 import { CryptoService } from '../../../infra/crypto/crypto.service';
@@ -27,6 +29,13 @@ export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN_BYTES = 32;
 
 const notFound = () => new DomainError(ErrorCode.NOT_FOUND, 404);
+
+/** The shared `InvitationStatus` union lists exactly the database enum's statuses (both ways). */
+type SameUnion<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export const INVITATION_STATUS_IN_SYNC = true satisfies SameUnion<
+  InvitationStatus,
+  DbInvitationStatus
+>;
 
 const DTO_SELECT = {
   id: true,
@@ -52,7 +61,18 @@ interface LockedInvitation {
   role: WorkspaceRole;
   status: string;
   expiresAt: Date;
+  invitedById: string;
 }
+
+/**
+ * Whether an inviter whose role is `inviterRole` (undefined: not a member, or a deleted account)
+ * may issue an invite for `role`. A pending invite is only valid while this holds for its inviter
+ * (preview and accept check it again, so an invite does not outlive its inviter's authority).
+ */
+const mayInvite = (inviterRole: WorkspaceRole | undefined, role: WorkspaceRole): boolean =>
+  inviterRole !== undefined &&
+  hasWorkspacePermission(inviterRole, 'workspace.members.invite') &&
+  (role !== 'ADMIN' || hasWorkspacePermission(inviterRole, 'workspace.members.inviteAdmin'));
 
 /**
  * Workspace invitations (contracts/rest-api.md "Workspaces & members", FR-011): email invites are
@@ -101,12 +121,7 @@ export class InvitationsService {
         WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${inviterId}::uuid
         FOR SHARE`;
       if (!inviter) throw notFound();
-      if (
-        !hasWorkspacePermission(inviter.role, 'workspace.members.invite') ||
-        (role === 'ADMIN' && !hasWorkspacePermission(inviter.role, 'workspace.members.inviteAdmin'))
-      ) {
-        throw new DomainError(ErrorCode.FORBIDDEN, 403);
-      }
+      if (!mayInvite(inviter.role, role)) throw new DomainError(ErrorCode.FORBIDDEN, 403);
       if (email !== undefined) {
         // Serializes invites for one address, so "revoke and replace" leaves one pending invite.
         await tx.$executeRaw`
@@ -180,20 +195,33 @@ export class InvitationsService {
     if (count !== 1) throw notFound();
   }
 
-  /** Public preview; unknown, revoked, accepted and expired invites are one and the same 404. */
+  /**
+   * Public preview; unknown, revoked, accepted and expired invites, and invites whose inviter can
+   * no longer issue them (removed, demoted, account deleted), are one and the same 404.
+   */
   async preview(token: string): Promise<InvitationPreview> {
     const row = await this.prisma.client.invitation.findUnique({
       where: { tokenHash: this.crypto.sha256(token) },
       select: {
+        workspaceId: true,
         email: true,
         role: true,
         status: true,
         expiresAt: true,
         workspace: { select: { name: true } },
-        invitedBy: { select: { name: true } },
+        invitedBy: { select: { id: true, name: true, deletedAt: true } },
       },
     });
     if (!row || row.status !== 'PENDING' || row.expiresAt <= this.clock.now()) throw notFound();
+    const inviter = row.invitedBy.deletedAt
+      ? null
+      : await this.prisma.client.workspaceMember.findUnique({
+          where: {
+            workspaceId_userId: { workspaceId: row.workspaceId, userId: row.invitedBy.id },
+          },
+          select: { role: true },
+        });
+    if (!mayInvite(inviter?.role, row.role)) throw notFound();
     return {
       workspace: { name: row.workspace.name },
       inviter: { name: row.invitedBy.name },
@@ -205,21 +233,21 @@ export class InvitationsService {
   /**
    * Joins the workspace with the invite's role. An email invite needs the caller's email to match
    * (case-insensitively, 403 EMAIL_MISMATCH) and be verified (403 EMAIL_NOT_VERIFIED); it is then
-   * marked ACCEPTED. A link invite stays PENDING. An existing member keeps their role (no-op).
+   * marked ACCEPTED. A link invite stays PENDING. An existing member keeps their role
+   * (`alreadyMember: true`). An invite whose inviter can no longer issue it is the same 404 as an
+   * unknown one.
    *
-   * Locks, in order: the workspace row `FOR KEY SHARE` (a workspace delete takes it `FOR UPDATE`
-   * first too, so one waits for the other; renames do not conflict), the invite row `FOR UPDATE`
-   * (serializes with revoke and other accepts) and the user row `FOR SHARE`
-   * (`lockUserForMembership`, against `DELETE /me` and the OAuth takeover; a revoked session → 401). An invite found expired by time is marked
-   * EXPIRED (committed) and answered with 404.
+   * Locks, in order (see "Joins" in `member-locks.ts`): the workspace row `FOR KEY SHARE` (a
+   * workspace delete takes it `FOR UPDATE` first too, so one waits for the other; renames do not
+   * conflict), the invite row `FOR UPDATE` (serializes with revoke and other accepts), the caller's
+   * user row `FOR SHARE` (`lockUserForMembership`, against `DELETE /me` and the OAuth takeover; a
+   * revoked session → 401), then the inviter's member row `FOR SHARE`, so a removal or demotion of
+   * the inviter either commits first (and this sees it) or waits until this join has committed.
+   * An invite found expired by time is marked EXPIRED (committed) and answered with 404.
    */
-  async accept(
-    token: string,
-    userId: string,
-    sessionId: string,
-  ): Promise<{ workspace: WorkspaceSummary }> {
+  async accept(token: string, userId: string, sessionId: string): Promise<AcceptInvitationResult> {
     const tokenHash = this.crypto.sha256(token);
-    const workspace = await this.prisma.client.$transaction(async (tx) => {
+    const result = await this.prisma.client.$transaction(async (tx) => {
       const found = await tx.invitation.findUnique({
         where: { tokenHash },
         select: { workspaceId: true },
@@ -231,7 +259,7 @@ export class InvitationsService {
       if (!ws) return null;
       const [invite] = await tx.$queryRaw<LockedInvitation[]>`
         SELECT "id", "email"::text AS "email", "role"::text AS "role", "status"::text AS "status",
-          "expiresAt"
+          "expiresAt", "invitedById"
         FROM "Invitation" WHERE "tokenHash" = ${tokenHash}
         FOR UPDATE`;
       if (!invite || invite.status !== 'PENDING') return null;
@@ -241,6 +269,7 @@ export class InvitationsService {
       }
 
       const user = await lockUserForMembership(tx, userId, sessionId);
+      if (!(await this.inviterMayStillInvite(tx, ws.id, invite))) return null;
       if (invite.email !== null) {
         if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
           throw new DomainError(ErrorCode.FORBIDDEN, 403, { reason: 'EMAIL_MISMATCH' });
@@ -255,7 +284,7 @@ export class InvitationsService {
       }
 
       // Already a member → keep the current role (skipDuplicates also covers a concurrent join).
-      await tx.workspaceMember.createMany({
+      const { count } = await tx.workspaceMember.createMany({
         data: [{ workspaceId: ws.id, userId, role: invite.role }],
         skipDuplicates: true,
       });
@@ -263,9 +292,32 @@ export class InvitationsService {
         where: { workspaceId_userId: { workspaceId: ws.id, userId } },
         select: { role: true },
       });
-      return { ...ws, role };
+      return { workspace: { ...ws, role }, alreadyMember: count === 0, role };
     });
-    if (!workspace) throw notFound();
-    return { workspace };
+    if (!result) throw notFound();
+    return result;
+  }
+
+  /**
+   * Locks the inviter's member row `FOR SHARE` and decides from it whether the invite is still
+   * valid (`mayInvite`). The account's `deletedAt` is read in a new statement after the lock, so it
+   * is the committed value: an account deletion removes the member rows in the same transaction,
+   * so this only matters for a deleted account whose row was somehow left behind.
+   */
+  private async inviterMayStillInvite(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    invite: LockedInvitation,
+  ): Promise<boolean> {
+    const [member] = await tx.$queryRaw<{ role: WorkspaceRole }[]>`
+      SELECT "role"::text AS "role" FROM "WorkspaceMember"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${invite.invitedById}::uuid
+      FOR SHARE`;
+    if (!member) return false;
+    const inviter = await tx.user.findUnique({
+      where: { id: invite.invitedById },
+      select: { deletedAt: true },
+    });
+    return !inviter?.deletedAt && mayInvite(member.role, invite.role);
   }
 }

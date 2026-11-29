@@ -1,10 +1,10 @@
 import { Controller, Delete, Get, HttpCode, Param, Post } from '@nestjs/common';
 import {
   createInvitationSchema,
+  type AcceptInvitationResult,
   type CreateInvitationInput,
   type InvitationDto,
   type InvitationPreview,
-  type WorkspaceSummary,
 } from '@kora/shared';
 import { CurrentSession, CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Public } from '../../../common/decorators/public.decorator';
@@ -64,7 +64,7 @@ export class InvitationsController {
     @Param('token') token: string,
     @CurrentUser() user: AuthUser,
     @CurrentSession() session: SessionInfo,
-  ): Promise<{ workspace: WorkspaceSummary }> {
+  ): Promise<AcceptInvitationResult> {
     return this.invitations.accept(token, user.id, session.id);
   }
 }

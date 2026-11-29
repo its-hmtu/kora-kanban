@@ -807,6 +807,44 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     expect(await prisma.client.workspaceMember.count({ where: { userId: squatter.id } })).toBe(0);
   });
 
+  it("someone accepting the squatter's invite during the takeover does not deadlock with it", async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+    const otherOwner = await createUser();
+    const other = await createWorkspace({ createdById: otherOwner.id });
+    await addMember(other.id, otherOwner.id, 'OWNER');
+    await addMember(other.id, squatter.id, 'ADMIN');
+    const sent = await squatterAgent
+      .post(`${API}/workspaces/${other.id}/invitations`)
+      .send({ role: 'MEMBER' })
+      .expect(201);
+    const token = new URL((sent.body as { url: string }).url).pathname.split('/').pop()!;
+    const joiner = await createUser();
+    const joinerAgent = await agentFor(joiner);
+
+    let takeover: Promise<{ res: Response }> | undefined;
+    let accepted: Promise<Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // Parks the takeover on the squatter's member row (its member lock statement)...
+        await tx.$queryRaw`
+          SELECT 1 FROM "WorkspaceMember"
+          WHERE "workspaceId" = ${other.id}::uuid AND "userId" = ${squatter.id}::uuid FOR UPDATE`;
+        takeover = signInWith('google', profile({ email: squatter.email }));
+        await waitForLockWaiter(1, '%WorkspaceMember%FOR UPDATE%');
+        // ...while an accept of the squatter's invite starts: it must not hold the invite row
+        // while waiting for a member row the takeover holds, nor the reverse.
+        accepted = joinerAgent.post(`${API}/invitations/${token}/accept`).then((r) => r);
+        await waitForLockWaiter(2, '%');
+      },
+      { timeout: 15_000 },
+    );
+
+    expect((await takeover!).res.headers.location).toBe(`${appUrl}/`);
+    // The takeover revoked the invite before the accept could lock it.
+    expect((await accepted!).status).toBe(404);
+    expect(await prisma.client.workspaceMember.count({ where: { userId: joiner.id } })).toBe(0);
+  });
+
   it('a workspace the squatter creates during the takeover is not created', async () => {
     const { squatter, squatterAgent } = await squatterSetup();
 

@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { ErrorCode, type WorkspaceRole } from '@kora/shared';
+import {
+  ErrorCode,
+  hasWorkspacePermission,
+  workspacePermissions,
+  type WorkspaceRole,
+} from '@kora/shared';
 import type { Job, Queue } from 'bullmq';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -372,6 +377,8 @@ describe('POST /invitations/:token/accept', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       workspace: { id: ws.id, name: 'Acme', slug: ws.slug, role: 'ADMIN' },
+      alreadyMember: false,
+      role: 'ADMIN',
     });
     expect(await roleOf(ws.id, bob.id)).toBe('ADMIN');
     const row = await prisma.client.invitation.findUniqueOrThrow({ where: { id } });
@@ -475,16 +482,35 @@ describe('POST /invitations/:token/accept', () => {
     expect(await statusOf(id)).toBe('PENDING');
   });
 
-  it('is a 200 no-op for an existing member: the role does not change', async () => {
+  it('is a 200 no-op for an existing member: the role does not change and the reply says so', async () => {
     const { ws, agent } = await inviterSetup('OWNER');
     const member = await createUser();
     await addMember(ws.id, member.id, 'VIEWER');
-    const { token } = await invite(agent, ws.id, { role: 'ADMIN' });
+    const { id, token } = await invite(agent, ws.id, { role: 'ADMIN' });
 
     const res = await accept(member, token);
     expect(res.status).toBe(200);
-    expect(res.body.workspace).toMatchObject({ id: ws.id, role: 'VIEWER' });
+    expect(res.body).toEqual({
+      workspace: { id: ws.id, name: 'Acme', slug: ws.slug, role: 'VIEWER' },
+      alreadyMember: true,
+      role: 'VIEWER',
+    });
     expect(await roleOf(ws.id, member.id)).toBe('VIEWER');
+    expect(await statusOf(id)).toBe('PENDING'); // a link invite stays usable
+  });
+
+  it('marks an email invite ACCEPTED when its invitee joined meanwhile, keeping their role', async () => {
+    const { ws, agent } = await inviterSetup('OWNER');
+    const bob = await createUser({ email: 'bob@example.com' });
+    const email = await invite(agent, ws.id, { email: 'bob@example.com', role: 'ADMIN' });
+    const link = await invite(agent, ws.id, { role: 'VIEWER' });
+    expect((await accept(bob, link.token)).body).toMatchObject({ alreadyMember: false });
+
+    const res = await accept(bob, email.token);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ alreadyMember: true, role: 'VIEWER' });
+    expect(await roleOf(ws.id, bob.id)).toBe('VIEWER');
+    expect(await statusOf(email.id)).toBe('ACCEPTED');
   });
 
   it('is 404 for an unknown token and requires a session and the CSRF token', async () => {
@@ -516,6 +542,99 @@ describe('POST /invitations/:token/accept', () => {
     }
     expect(statuses.slice(0, 10)).toEqual(Array<number>(10).fill(404));
     expect(statuses[10]).toBe(429);
+  });
+});
+
+describe('an invite whose inviter lost the authority to invite', () => {
+  /** 'Acme' with an Owner and an Admin inviter, the Admin's link, Admin-role and email invites. */
+  async function adminInvites() {
+    const { inviter, ws, agent } = await inviterSetup('ADMIN');
+    const owner = await createUser();
+    await addMember(ws.id, owner.id, 'OWNER');
+    const bob = await createUser({ email: 'bob@example.com' });
+    const invites = [
+      await invite(agent, ws.id, { role: 'MEMBER' }),
+      await invite(agent, ws.id, { role: 'ADMIN' }),
+      await invite(agent, ws.id, { email: 'bob@example.com', role: 'VIEWER' }),
+    ];
+    return { inviter, owner: await agentFor(owner), ws, agent, bob, invites };
+  }
+
+  /** Preview and accept both give the one indistinguishable 404, and nobody joins. */
+  async function expectInvalid(
+    invites: { id: string; token: string }[],
+    bob: { id: string },
+    workspaceId: string,
+  ) {
+    for (const { id, token } of invites) {
+      const previewed = await preview(token);
+      expect(previewed.status).toBe(404);
+      expect(previewed.body).toEqual(notFoundBody);
+      const accepted = await accept(bob, token);
+      expect(accepted.status).toBe(404);
+      expect(accepted.body).toEqual(notFoundBody);
+      expect(await statusOf(id)).toBe('PENDING');
+    }
+    expect(await roleOf(workspaceId, bob.id)).toBeUndefined();
+  }
+
+  it('is invalid once the inviter is removed from the workspace', async () => {
+    const { inviter, owner, ws, bob, invites } = await adminInvites();
+    await owner.delete(`${API}/workspaces/${ws.id}/members/${inviter.id}`).expect(204);
+    await expectInvalid(invites, bob, ws.id);
+  });
+
+  it('is invalid once the inviter leaves the workspace', async () => {
+    const { inviter, agent, ws, bob, invites } = await adminInvites();
+    await agent.delete(`${API}/workspaces/${ws.id}/members/${inviter.id}`).expect(204);
+    await expectInvalid(invites, bob, ws.id);
+  });
+
+  it.each(['MEMBER', 'VIEWER'] as const)(
+    'is invalid once the inviter is demoted to %s (an ADMIN invite included)',
+    async (role) => {
+      const { inviter, owner, ws, bob, invites } = await adminInvites();
+      await owner
+        .patch(`${API}/workspaces/${ws.id}/members/${inviter.id}`)
+        .send({ role })
+        .expect(200);
+      await expectInvalid(invites, bob, ws.id);
+    },
+  );
+
+  it('has no role that may invite but not invite Admins, so "lost only inviteAdmin" cannot happen', () => {
+    // The ADMIN-invite rule (inviter lacks inviteAdmin → 404) is enforced, but unreachable with
+    // today's matrix: every role with `workspace.members.invite` also has `inviteAdmin`.
+    const roles = Object.keys(workspacePermissions) as WorkspaceRole[];
+    expect(
+      roles.filter(
+        (role) =>
+          hasWorkspacePermission(role, 'workspace.members.invite') &&
+          !hasWorkspacePermission(role, 'workspace.members.inviteAdmin'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('is invalid once the inviter deletes their account', async () => {
+    const { agent, ws, bob, invites } = await adminInvites();
+    await agent.delete(`${API}/me`).expect(204);
+    await expectInvalid(invites, bob, ws.id);
+  });
+
+  it('is invalid when the inviter account is marked deleted, even with its member row left', async () => {
+    const { inviter, ws, bob, invites } = await adminInvites();
+    await prisma.client.user.update({ where: { id: inviter.id }, data: { deletedAt: new Date() } });
+    await expectInvalid(invites, bob, ws.id);
+  });
+
+  it('works again for an inviter who keeps the permission (an Owner promoted from Admin)', async () => {
+    const { inviter, owner, ws, bob, invites } = await adminInvites();
+    await owner
+      .patch(`${API}/workspaces/${ws.id}/members/${inviter.id}`)
+      .send({ role: 'OWNER' })
+      .expect(200);
+    expect((await preview(invites[1]!.token)).status).toBe(200);
+    expect((await accept(bob, invites[1]!.token)).body).toMatchObject({ role: 'ADMIN' });
   });
 });
 
@@ -608,6 +727,151 @@ describe('POST /invitations/:token/accept (races)', () => {
     expect((await deleteWs!).status).toBe(204);
     expect(await prisma.client.workspace.count({ where: { id: ws.id } })).toBe(0);
     expect(await prisma.client.workspaceMember.count({ where: { userId: user.id } })).toBe(0);
+  });
+});
+
+describe('POST /invitations/:token/accept vs the inviter losing access (races)', () => {
+  /** An Admin's link invite to 'Acme' (which has an Owner) and a user about to accept it. */
+  async function raceSetup() {
+    const { inviter, ws, agent } = await inviterSetup('ADMIN');
+    const owner = await createUser();
+    await addMember(ws.id, owner.id, 'OWNER');
+    const { token } = await invite(agent, ws.id, { role: 'MEMBER' });
+    const user = await createUser();
+    return { inviter, ws, agent, owner: await agentFor(owner), token, user };
+  }
+
+  /**
+   * Parks an accept on its last statement (the membership insert), when it already holds the
+   * inviter's member row: an uncommitted row for the same (workspace, user) blocks the insert.
+   * Runs `during` meanwhile, then rolls that row back and returns the accept's response.
+   */
+  async function withAcceptParkedOnInsert(
+    user: { id: string },
+    workspaceId: string,
+    token: string,
+    during: () => Promise<void>,
+  ): Promise<request.Response> {
+    const userAgent = await agentFor(user);
+    let pending: Promise<request.Response> | undefined;
+    const rollback = new Error('rollback');
+    await prisma.client
+      .$transaction(
+        async (tx) => {
+          await tx.workspaceMember.create({
+            data: { workspaceId, userId: user.id, role: 'VIEWER' },
+          });
+          pending = userAgent.post(`${API}/invitations/${token}/accept`).then((r) => r);
+          await waitForLockWaiter(1, '%INSERT INTO%WorkspaceMember%');
+          await during();
+          throw rollback;
+        },
+        { timeout: 15_000 },
+      )
+      .catch((err: unknown) => {
+        if (err !== rollback) throw err;
+      });
+    return pending!;
+  }
+
+  it('a removal committed first makes the waiting accept 404', async () => {
+    const { inviter, ws, token, user } = await raceSetup();
+    const userAgent = await agentFor(user);
+
+    let pending: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // The member removal (or leave) in flight: it holds the inviter's row FOR UPDATE.
+        await tx.$queryRaw`
+          SELECT 1 FROM "WorkspaceMember"
+          WHERE "workspaceId" = ${ws.id}::uuid AND "userId" = ${inviter.id}::uuid FOR UPDATE`;
+        await tx.workspaceMember.delete({
+          where: { workspaceId_userId: { workspaceId: ws.id, userId: inviter.id } },
+        });
+        pending = userAgent.post(`${API}/invitations/${token}/accept`).then((r) => r);
+        await waitForLockWaiter(1, '%WorkspaceMember%FOR SHARE%');
+      },
+      { timeout: 15_000 },
+    );
+    const res = await pending!;
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual(notFoundBody);
+    expect(await roleOf(ws.id, user.id)).toBeUndefined();
+  });
+
+  it('an accept holding the inviter row makes a removal wait; both succeed, no deadlock', async () => {
+    const { inviter, ws, owner, token, user } = await raceSetup();
+    let removal: Promise<request.Response> | undefined;
+    const accepted = await withAcceptParkedOnInsert(user, ws.id, token, async () => {
+      removal = owner.delete(`${API}/workspaces/${ws.id}/members/${inviter.id}`).then((r) => r);
+      await waitForLockWaiter(1, '%WorkspaceMember%FOR UPDATE%');
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body).toMatchObject({ alreadyMember: false, role: 'MEMBER' });
+    expect((await removal!).status).toBe(204);
+    expect(await roleOf(ws.id, user.id)).toBe('MEMBER');
+    expect(await roleOf(ws.id, inviter.id)).toBeUndefined();
+  });
+
+  it("an accept holding the inviter row makes the inviter's DELETE /me wait; no deadlock", async () => {
+    const { inviter, ws, agent, token, user } = await raceSetup();
+    let deletion: Promise<request.Response> | undefined;
+    const accepted = await withAcceptParkedOnInsert(user, ws.id, token, async () => {
+      deletion = agent.delete(`${API}/me`).then((r) => r);
+      await waitForLockWaiter(1, '%WorkspaceMember%FOR UPDATE%');
+    });
+    expect(accepted.status).toBe(200);
+    expect((await deletion!).status).toBe(204);
+    expect(await roleOf(ws.id, user.id)).toBe('MEMBER');
+    expect(
+      (await prisma.client.user.findUniqueOrThrow({ where: { id: inviter.id } })).deletedAt,
+    ).toBeInstanceOf(Date);
+  });
+
+  it("an existing member's DELETE /me while they accept an Owner's invite does not deadlock", async () => {
+    // Ids fixed so the member's own row sorts before the Owner's in DELETE /me's lock statement.
+    const member = await createUser({ id: '00000000-0000-4000-8000-000000000001' });
+    const owner = await createUser({ id: 'ffffffff-ffff-4fff-bfff-ffffffffffff' });
+    const ws = await createWorkspace({ name: 'Acme', createdById: owner.id });
+    await addMember(ws.id, owner.id, 'OWNER');
+    await addMember(ws.id, member.id, 'VIEWER');
+    const { token } = await invite(await agentFor(owner), ws.id, { role: 'MEMBER' });
+    const memberAgent = await agentFor(member);
+
+    let deletion: Promise<request.Response> | undefined;
+    let accepted: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`
+          SELECT 1 FROM "WorkspaceMember"
+          WHERE "workspaceId" = ${ws.id}::uuid AND "userId" = ${member.id}::uuid FOR UPDATE`;
+        // DELETE /me holds the member's user row and waits in its member lock statement...
+        deletion = memberAgent.delete(`${API}/me`).then((r) => r);
+        await waitForLockWaiter(1, '%WorkspaceMember%FOR UPDATE%');
+        // ...so the accept, which takes that user row before the Owner's (inviter's) member row,
+        // waits for it without holding a row DELETE /me still needs.
+        accepted = memberAgent.post(`${API}/invitations/${token}/accept`).then((r) => r);
+        await waitForLockWaiter(1, '%"User"%FOR SHARE%');
+      },
+      { timeout: 15_000 },
+    );
+    expect((await deletion!).status).toBe(204);
+    expect((await accepted!).status).toBe(401);
+    expect(await roleOf(ws.id, member.id)).toBeUndefined();
+  });
+
+  it("the accepting user's DELETE /me, waiting on their user row, does not deadlock with the accept", async () => {
+    const { ws, token, user } = await raceSetup();
+    const userAgent = await agentFor(user);
+    let deletion: Promise<request.Response> | undefined;
+    const accepted = await withAcceptParkedOnInsert(user, ws.id, token, async () => {
+      deletion = userAgent.delete(`${API}/me`).then((r) => r);
+      await waitForLockWaiter(1, '%"User"%FOR UPDATE%');
+    });
+    expect(accepted.status).toBe(200);
+    expect((await deletion!).status).toBe(204);
+    // The deletion waited for the accept, then removed the new membership too.
+    expect(await roleOf(ws.id, user.id)).toBeUndefined();
   });
 });
 
