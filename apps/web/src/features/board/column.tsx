@@ -12,7 +12,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { CSS } from '@dnd-kit/utilities';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { GripVertical, Plus } from 'lucide-react';
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,6 +31,15 @@ const CARD_GAP = 8;
 /** Rows rendered beyond the visible ones, so short keyboard and pointer drags find neighbours. */
 const OVERSCAN = 6;
 
+/** Animation frames to wait for a revealed card's tile to mount after scrolling to it. */
+const REVEAL_FRAMES = 10;
+
+/** A request to scroll a column to one of its cards and focus it (e.g. after "Move to..."). */
+export interface CardReveal {
+  cardId: string;
+  columnId: string;
+}
+
 /** The droppable id of a column's card list. */
 export const columnBodyId = (columnId: string) => `column-body:${columnId}`;
 
@@ -48,6 +57,10 @@ export interface ColumnProps {
   onOpenCard: (cardId: string) => void;
   /** Opens the "Move to..." dialog for a card. */
   onMoveCard: (cardId: string) => void;
+  /** A card of this column to scroll to and focus (the heading when it never mounts). */
+  reveal?: CardReveal | null;
+  /** Called once `reveal` has been handled. */
+  onRevealed?: () => void;
 }
 
 /**
@@ -64,9 +77,12 @@ export function Column({
   activeCardId,
   onOpenCard,
   onMoveCard,
+  reveal = null,
+  onRevealed,
 }: ColumnProps) {
   const { t } = useTranslation('board');
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = useUpdateColumn(boardId);
@@ -150,7 +166,9 @@ export function Column({
           />
         ) : (
           <h2
+            ref={headingRef}
             id={headingId}
+            tabIndex={-1}
             aria-label={column.name}
             className="min-w-0 flex-1 truncate text-sm font-semibold"
           >
@@ -196,6 +214,11 @@ export function Column({
         activeCardId={activeCardId}
         onOpenCard={onOpenCard}
         onMoveCard={onMoveCard}
+        reveal={reveal}
+        onRevealed={(found) => {
+          if (!found) headingRef.current?.focus();
+          onRevealed?.();
+        }}
       />
       {abilities.writeCards ? <CardComposer boardId={boardId} columnId={column.id} /> : null}
     </section>
@@ -263,7 +286,11 @@ function RenameInput({ name, pending, onSave, onCancel, onInvalid }: RenameInput
 type CardListProps = Pick<
   ColumnProps,
   'column' | 'cards' | 'abilities' | 'dragType' | 'activeCardId' | 'onOpenCard' | 'onMoveCard'
->;
+> & {
+  reveal: CardReveal | null;
+  /** `found`: whether the card's tile was focused. */
+  onRevealed: (found: boolean) => void;
+};
 
 /**
  * The column's cards, virtualized (SC-003): only the rows in view plus an overscan are mounted.
@@ -279,6 +306,8 @@ function CardList({
   activeCardId,
   onOpenCard,
   onMoveCard,
+  reveal,
+  onRevealed,
 }: CardListProps) {
   const { t } = useTranslation('board');
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -307,6 +336,34 @@ function CardList({
     getItemKey: (i) => cards[i]!.id,
     rangeExtractor,
   });
+
+  // Scroll the card into the virtualized window, then focus its tile once it has mounted.
+  const revealIndex = reveal ? cards.findIndex((c) => c.id === reveal.cardId) : -1;
+  const revealed = useRef(onRevealed);
+  useEffect(() => {
+    revealed.current = onRevealed;
+  });
+  useEffect(() => {
+    if (!reveal) return;
+    if (revealIndex >= 0) virtualizer.scrollToIndex(revealIndex, { align: 'auto' });
+    let frames = 0;
+    let handle = 0;
+    const attempt = () => {
+      const tile = scrollRef.current?.querySelector<HTMLElement>(
+        `[data-testid="card-${reveal.cardId}"]`,
+      );
+      if (tile) {
+        tile.focus();
+        revealed.current(true);
+      } else if (++frames < REVEAL_FRAMES) {
+        handle = requestAnimationFrame(attempt);
+      } else {
+        revealed.current(false);
+      }
+    };
+    attempt();
+    return () => cancelAnimationFrame(handle);
+  }, [reveal, revealIndex, virtualizer]);
 
   return (
     <div

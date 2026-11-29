@@ -125,6 +125,8 @@ describe('board page', () => {
     ).toBeInTheDocument();
     // Optimistic: the card is in Done before the server answers or the snapshot is refetched.
     await waitFor(() => expect(cardsOf('c2')).toContain('k1'));
+    // Focus follows the card into its new column (its old tile has gone).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('card-k1')));
   });
 
   it('moves a card down within its column with the keyboard', async () => {

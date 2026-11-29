@@ -103,7 +103,7 @@ const box = (left: number, top: number, width: number, height: number): ClientRe
  * Column c1 (body x 0..280, y 100..700) with cards k1 (y 100..172) and k2 (y 180..252), 8px gap
  * between them; column c2 (body x 300..580) is empty. The dragged card k9 comes from elsewhere.
  */
-function collide(pointer: { x: number; y: number }) {
+function collide(pointer: { x: number; y: number }, { keyboard = false } = {}) {
   const droppables: [string, DragData, ClientRect][] = [
     ['column-body:c1', { type: 'column-body', columnId: 'c1' }, box(0, 100, 280, 600)],
     ['k1', { type: 'card', columnId: 'c1' }, box(10, 100, 260, 72)],
@@ -119,7 +119,8 @@ function collide(pointer: { x: number; y: number }) {
     collisionRect: box(pointer.x - 130, pointer.y - 36, 260, 72),
     droppableRects: new Map(droppables.map(([id, , rect]) => [id, rect])),
     droppableContainers: containers,
-    pointerCoordinates: pointer,
+    // A keyboard drag has no pointer; only the dragged rect (centred on `pointer` here) moves.
+    pointerCoordinates: keyboard ? null : pointer,
   } as unknown as Parameters<CollisionDetection>[0];
   return boardCollisionDetection(args).map((c) => c.id);
 }
@@ -137,6 +138,12 @@ describe('boardCollisionDetection', () => {
   it('keeps the column body below the last card and in an empty column', () => {
     expect(collide({ x: 100, y: 400 })).toEqual(['column-body:c1']);
     expect(collide({ x: 400, y: 300 })).toEqual(['column-body:c2']);
+  });
+
+  it('with the keyboard, targets what the dragged card was moved onto, even an empty column', () => {
+    // Arrow keys move the card to the top of the next column's (empty) body: not back to c1.
+    expect(collide({ x: 440, y: 136 }, { keyboard: true })).toEqual(['column-body:c2']);
+    expect(collide({ x: 140, y: 216 }, { keyboard: true })).toEqual(['k2']);
   });
 });
 

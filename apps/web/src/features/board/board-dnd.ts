@@ -102,7 +102,8 @@ export function planColumnMove(
 }
 
 /**
- * Pointer drags hit what is under the pointer, keyboard drags (no pointer) the closest corners.
+ * Pointer drags hit what is under the pointer; otherwise (always for a keyboard drag, which has no
+ * pointer) the single closest droppable by corners.
  * Cards win over the column body around them. When only a column body is hit while the pointer is
  * level with that column's cards (the gap between two cards), the closest of those cards wins, so
  * a release between cards lands there rather than at the end of the column; below the last
@@ -112,7 +113,9 @@ export function planColumnMove(
  */
 export const boardCollisionDetection: CollisionDetection = (args) => {
   const within = pointerWithin(args);
-  const hits = within.length > 0 ? within : closestCorners(args);
+  // Without a hit under the pointer (always so for a keyboard drag) only the closest droppable
+  // counts: closestCorners ranks every droppable, and a farther card must not win over it.
+  const hits = within.length > 0 ? within : closestCorners(args).slice(0, 1);
   const dataOf = (id: UniqueIdentifier) =>
     args.droppableContainers.find((d) => d.id === id)?.data.current as DragData | undefined;
   const cards = hits.filter((hit) => dataOf(hit.id)?.type === 'card');

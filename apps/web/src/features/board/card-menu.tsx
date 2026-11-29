@@ -30,7 +30,7 @@ export function CardMenu({ card, open, onOpenChange, onMoveTo }: CardMenuProps) 
         <Button
           variant="ghost"
           size="icon-xs"
-          className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           aria-label={t('card.menu.trigger', { title: card.title })}
         >
           <Ellipsis />

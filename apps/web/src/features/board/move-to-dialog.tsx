@@ -1,6 +1,7 @@
 import type { CardSummary, ColumnDto } from '@kora/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -61,6 +62,11 @@ interface MoveToDialogProps {
   /** Each column's cards in position order. */
   cardsByColumn: Record<string, CardSummary[]>;
   onClose: () => void;
+  /**
+   * Once the dialog has closed: bring the card into view in `columnId` (where it was moved to, or
+   * where it still is) and focus it.
+   */
+  onReveal: (cardId: string, columnId: string) => void;
 }
 
 /**
@@ -73,15 +79,23 @@ export function MoveToDialog({
   columns,
   cardsByColumn,
   onClose,
+  onReveal,
 }: MoveToDialogProps) {
   const { t } = useTranslation('board');
+  // Where the card is (or was moved to): the dialog has no card any more once it closes.
+  const target = useRef<{ cardId: string; columnId: string } | null>(null);
+  useEffect(() => {
+    if (card?.columnId) target.current = { cardId: card.id, columnId: card.columnId };
+  }, [card?.id, card?.columnId]);
   return (
     <Dialog open={!!card} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         onCloseAutoFocus={(event) => {
           // Back to the card's tile, not to the menu item that has gone.
           event.preventDefault();
-          if (card) document.querySelector<HTMLElement>(`[data-testid="card-${card.id}"]`)?.focus();
+          const reveal = target.current;
+          target.current = null;
+          if (reveal) onReveal(reveal.cardId, reveal.columnId);
         }}
       >
         {card ? (
@@ -92,6 +106,7 @@ export function MoveToDialog({
             columns={columns}
             cardsByColumn={cardsByColumn}
             onClose={onClose}
+            onMoved={(columnId) => (target.current = { cardId: card.id, columnId })}
           />
         ) : (
           // Keeps the dialog labelled while it animates out.
@@ -110,7 +125,11 @@ function MoveToForm({
   columns,
   cardsByColumn,
   onClose,
-}: Omit<MoveToDialogProps, 'card'> & { card: CardSummary }) {
+  onMoved,
+}: Omit<MoveToDialogProps, 'card' | 'onReveal'> & {
+  card: CardSummary;
+  onMoved: (columnId: string) => void;
+}) {
   const { t } = useTranslation('board');
   const move = useMoveCard(boardId);
   const idsOf = (columnId: string) => (cardsByColumn[columnId] ?? []).map((c) => c.id);
@@ -130,7 +149,16 @@ function MoveToForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const plan = planMoveTo(lists, card.id, card.columnId, columnId, placement);
-    if (plan) move.mutate(plan);
+    if (!plan && typeof placement === 'object' && !lists[columnId]?.includes(placement.after)) {
+      // The card to go after was moved or archived meanwhile: say so and let them pick again.
+      toast.error(t('moveTo.anchorGone'));
+      setPlacement('bottom');
+      return;
+    }
+    if (plan) {
+      move.mutate(plan);
+      onMoved(columnId);
+    }
     onClose();
   };
 

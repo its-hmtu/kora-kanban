@@ -31,7 +31,7 @@ import {
 } from './board-dnd';
 import { BoardHeader } from './board-header';
 import { CardFace, cardTileClass } from './card-tile';
-import { Column } from './column';
+import { Column, type CardReveal } from './column';
 import { MoveToDialog } from './move-to-dialog';
 
 /** A board the caller cannot see answers 404 (403 is treated the same). */
@@ -120,6 +120,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
   const [columnOrder, setColumnOrder] = useState<string[] | null>(null);
   const [openCardId, setOpenCardId] = useState<string | null>(null);
   const [movingCardId, setMovingCardId] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<CardReveal | null>(null);
 
   const archived = snapshot.board.archivedAt !== null;
   const abilities = boardAbilities(snapshot.myRole, archived);
@@ -142,7 +143,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
     if (type === 'card' || type === 'column') setActive({ id: String(id), type });
   };
 
-  const onDragEnd = ({ active: dragged, over }: DragEndEvent) => {
+  const onDragEnd = ({ active: dragged, over, activatorEvent }: DragEndEvent) => {
     setActive(null);
     if (!over) return;
     const kind = (dragged.data.current as DragData | undefined)?.type;
@@ -160,7 +161,12 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
       );
       const below = isBelow(dragged.rect.current.translated, over.rect);
       const plan = planCardMove(lists, String(dragged.id), drop, below);
-      if (plan) moveCard.mutate(plan);
+      if (!plan) return;
+      moveCard.mutate(plan);
+      // A keyboard drag keeps the focus on the card, which may now be mounted in another column.
+      if (activatorEvent instanceof KeyboardEvent) {
+        setReveal({ cardId: plan.cardId, columnId: plan.toColumnId });
+      }
     } else if (kind === 'column' && target?.type === 'column') {
       const plan = planColumnMove(columnIds, String(dragged.id), String(over.id));
       if (!plan) return;
@@ -220,6 +226,8 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
                 activeCardId={active?.type === 'card' ? active.id : null}
                 onOpenCard={setOpenCardId}
                 onMoveCard={setMovingCardId}
+                reveal={reveal?.columnId === column.id ? reveal : null}
+                onRevealed={() => setReveal(null)}
               />
             ))}
           </SortableContext>
@@ -248,6 +256,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
         columns={columns}
         cardsByColumn={cardsByColumn}
         onClose={() => setMovingCardId(null)}
+        onReveal={(cardId, columnId) => setReveal({ cardId, columnId })}
       />
       <CardDialog card={openCard} onClose={() => setOpenCardId(null)} />
     </div>

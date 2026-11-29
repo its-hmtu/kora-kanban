@@ -1,13 +1,19 @@
 import type { BoardSnapshot } from '@kora/shared';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryClient } from '@/lib/query-client';
 import { resetAuthTestState, type Reply } from '../auth/test-helpers';
 import { callsTo, serveWorkspaces, workspace } from '../workspaces/test-helpers';
+import { boardKey } from './api';
 import { planMoveTo } from './move-to-dialog';
 import { BID, card, mockBoardLayout, snapshot } from './test-helpers';
 import { renderAt } from '../auth/test-helpers';
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() }, Toaster: () => null }));
+
 beforeEach(() => {
+  vi.mocked(toast.error).mockClear();
   resetAuthTestState();
   mockBoardLayout();
 });
@@ -198,5 +204,96 @@ describe('Move to dialog', () => {
     renderAt(`/b/${BID}`);
     await screen.findByTestId('card-k1');
     expect(screen.queryByRole('button', { name: /^Actions for card/ })).toBeNull();
+  });
+
+  it('keeps the card menu button visible on devices without hover', async () => {
+    serve(snapshot());
+    renderAt(`/b/${BID}`);
+    const tile = await screen.findByTestId('card-k1');
+    const trigger = within(tile.parentElement!).getByRole('button', { name: /^Actions for card/ });
+    // Hidden until hover elsewhere; always shown where there is no hover (touch screens).
+    expect(trigger).toHaveClass('opacity-0', '[@media(hover:none)]:opacity-100');
+  });
+
+  it('toasts instead of closing when the card it should go after has gone meanwhile', async () => {
+    const f = serve(snapshot(), movedOk);
+    renderAt(`/b/${BID}`);
+    const dialog = await openMoveTo('k1', 'button');
+    fireEvent.change(within(dialog).getByLabelText('Position'), { target: { value: 'after:k2' } });
+    // k2 disappears (archived elsewhere) while the dialog is open.
+    act(() => {
+      queryClient.setQueryData<BoardSnapshot>(boardKey(BID), (s) =>
+        s ? { ...s, cards: s.cards.filter((c) => c.id !== 'k2') } : s,
+      );
+    });
+    await waitFor(() => expect(screen.queryByTestId('card-k2')).toBeNull());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(toast.error).toHaveBeenCalledWith(
+      'The card you chose to place it after is gone. Choose another position.',
+    );
+    expect(screen.getByRole('dialog', { name: /^Move card/ })).toBe(dialog);
+    expect(within(dialog).getByLabelText('Position')).toHaveValue('bottom');
+    expect(callsTo(f, 'POST', '/cards/k1/move')).toHaveLength(0);
+  });
+});
+
+describe('Move to dialog: focus after the move', () => {
+  const longColumn = () =>
+    Array.from({ length: 300 }, (_, i) =>
+      card(`m${i}`, 'c1', `a${String(i).padStart(3, '0')}`, {
+        number: i + 1,
+        title: `Task ${i + 1}`,
+      }),
+    );
+  const ship = card('k3', 'c2', 'a0', { number: 301, title: 'Ship it' });
+
+  afterEach(() => {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+  });
+
+  it('scrolls the destination column to a moved card that is not mounted and focuses it', async () => {
+    // jsdom has no scrolling: make scrollTo move the list and tell the virtualizer.
+    HTMLElement.prototype.scrollTo = function (
+      this: HTMLElement,
+      options?: ScrollToOptions | number,
+    ) {
+      if (typeof options === 'object') this.scrollTop = options.top ?? this.scrollTop;
+      // Asynchronously, like a browser.
+      setTimeout(() => this.dispatchEvent(new Event('scroll')));
+    } as HTMLElement['scrollTo'];
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-column-body') ? 100_000 : 0;
+    });
+    const f = serve(snapshot({ cards: [...longColumn(), ship] }), movedOk);
+    renderAt(`/b/${BID}`);
+    await screen.findByTestId('card-m0');
+    const dialog = await openMoveTo('k3', 'button');
+    fireEvent.change(within(dialog).getByLabelText('Column'), { target: { value: 'c1' } });
+    expect(within(dialog).getByLabelText('Position')).toHaveValue('bottom');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(callsTo(f, 'POST', '/cards/k3/move')).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('card-k3')));
+    expect(screen.queryByTestId('card-m0')).toBeNull(); // the list scrolled to the bottom
+  });
+
+  it('focuses the destination column heading when the moved card still is not mounted', async () => {
+    const f = serve(snapshot({ cards: [...longColumn(), ship] }), movedOk);
+    renderAt(`/b/${BID}`);
+    await screen.findByTestId('card-m0');
+    const dialog = await openMoveTo('k3', 'button');
+    fireEvent.change(within(dialog).getByLabelText('Column'), { target: { value: 'c1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(callsTo(f, 'POST', '/cards/k3/move')).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'To Do' })),
+    );
+  });
+
+  it('focuses the tile again when the dialog is cancelled', async () => {
+    serve(snapshot());
+    renderAt(`/b/${BID}`);
+    const dialog = await openMoveTo('k1', 'button');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('card-k1')));
   });
 });

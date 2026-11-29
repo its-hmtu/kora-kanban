@@ -126,7 +126,8 @@
     "bottom": "Bottom of column",
     "after": "After #{{number}} {{title}}",
     "submit": "Move",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "anchorGone": "The card you chose to place it after is gone. Choose another position."
   },
   "roles": {
     "ADMIN": "Admin",
