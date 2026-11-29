@@ -20,14 +20,20 @@ import {
   type UpdateColumnInput,
   type WithBoardVersion,
 } from '@kora/shared';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useRef } from 'react';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type MutationFunctionContext,
+  type QueryClient,
+} from '@tanstack/react-query';
+import { ApiError, apiFetch } from '@/lib/api-client';
 
 /** These mutations' errors are rendered by their forms/dialogs, so the global error toast is skipped. */
 const INLINE = { inlineErrors: true } as const;
 
 export const boardsKey = (wid: string) => ['workspace', wid, 'boards'] as const;
+export const archivedBoardsKey = (wid: string) => [...boardsKey(wid), 'archived'] as const;
 export const boardKey = (bid: string) => ['board', bid] as const;
 export const archiveItemsKey = (bid: string) => ['board', bid, 'archive-items'] as const;
 
@@ -38,7 +44,8 @@ const refreshBoardLists = (queryClient: QueryClient) =>
     predicate: (query) => query.queryKey[2] === 'boards',
   });
 
-const isNewer = (version: string, than: string) => BigInt(version) > BigInt(than);
+/** How far `version` is ahead of `than` (≤ 0: not newer). */
+const versionsAhead = (version: string, than: string) => BigInt(version) - BigInt(than);
 // Positions are compared by code unit, like the API's binary collation.
 const byPosition = (a: { position: string; id: string }, b: { position: string; id: string }) =>
   a.position < b.position
@@ -51,9 +58,14 @@ const byPosition = (a: { position: string; id: string }, b: { position: string; 
           ? 1
           : 0;
 
+const invalidateSnapshot = (queryClient: QueryClient, bid: string) =>
+  queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true });
+
 /**
- * Applies a mutation's result to the cached snapshot. If the snapshot already holds a version at
- * least as new, the result is not applied and the snapshot is refetched instead.
+ * Applies a mutation's result to the cached snapshot. Each board change bumps the version by one,
+ * so a result exactly one ahead of the cache is applied as is. A result further ahead is applied
+ * too, but changes in between are missing from the cache, so it is refetched. A result that is
+ * not newer is not applied (the cache may not contain it, so it is refetched rather than dropped).
  */
 function patchSnapshot(
   queryClient: QueryClient,
@@ -63,15 +75,16 @@ function patchSnapshot(
 ) {
   const current = queryClient.getQueryData<BoardSnapshot>(boardKey(bid));
   if (!current) return;
-  if (isNewer(boardVersion, current.boardVersion)) {
+  // Setting the data clears a pending invalidation, which must not be lost.
+  const stale = queryClient.getQueryState(boardKey(bid))?.isInvalidated;
+  const ahead = versionsAhead(boardVersion, current.boardVersion);
+  if (ahead > 0n) {
     queryClient.setQueryData<BoardSnapshot>(boardKey(bid), {
       ...patch(current),
       boardVersion,
     });
-  } else {
-    // The cache already holds a version this change may not be part of: refetch, don't drop it.
-    void queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true });
   }
+  if (ahead !== 1n || stale) void invalidateSnapshot(queryClient, bid);
 }
 
 const sortedColumns = (columns: ColumnDto[]) => [...columns].sort(byPosition);
@@ -115,10 +128,43 @@ function toBoard(response: WithBoardVersion<BoardDto>): BoardDto {
 
 const newMutationId = () => crypto.randomUUID();
 
+/**
+ * One clientMutationId per `mutate()` call: TanStack Query passes the same function context to
+ * every attempt of one call, so a retry replays the same id instead of minting a new one.
+ */
+const mutationIds = new WeakMap<MutationFunctionContext, string>();
+function mutationIdOf(context: MutationFunctionContext): string {
+  let id = mutationIds.get(context);
+  if (!id) {
+    id = newMutationId();
+    mutationIds.set(context, id);
+  }
+  return id;
+}
+
+/** A replayed or repeated delete answers 404: the thing is gone, which is what was asked. */
+async function ignoreNotFound<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
 export function useBoards(wid: string) {
   return useQuery({
     queryKey: boardsKey(wid),
     queryFn: () => apiFetch<BoardDto[]>(`/workspaces/${wid}/boards`),
+  });
+}
+
+/** The workspace's archived boards (their page offers Restore and Delete to Admins). */
+export function useArchivedBoards(wid: string, enabled = true) {
+  return useQuery({
+    queryKey: archivedBoardsKey(wid),
+    queryFn: () => apiFetch<BoardDto[]>(`/workspaces/${wid}/boards?archived=true`),
+    enabled,
   });
 }
 
@@ -153,10 +199,10 @@ export function useCreateBoard(wid: string) {
   });
 }
 
-function useBoardMutation<TVars, TResponse extends { boardVersion: string }>(
+function useBoardMutation<TVars, TResponse extends { boardVersion: string } | null>(
   bid: string,
   request: (vars: TVars, clientMutationId: string) => Promise<TResponse>,
-  patch: (snapshot: BoardSnapshot, response: TResponse, vars: TVars) => BoardSnapshot,
+  patch: (snapshot: BoardSnapshot, response: NonNullable<TResponse>, vars: TVars) => BoardSnapshot,
   options: {
     refreshLists?: boolean;
     inline?: boolean;
@@ -169,11 +215,12 @@ function useBoardMutation<TVars, TResponse extends { boardVersion: string }>(
   const queryClient = useQueryClient();
   return useMutation({
     meta: options.inline === false ? undefined : INLINE,
-    mutationFn: (vars: TVars) => request(vars, newMutationId()),
+    mutationFn: (vars: TVars, context) => request(vars, mutationIdOf(context)),
     onSuccess: (response, vars) => {
-      patchSnapshot(queryClient, bid, response.boardVersion, (s) => patch(s, response, vars));
-      if (options.refetch)
-        void queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true });
+      // No response (a replayed delete): the version it produced is unknown.
+      if (response === null) void invalidateSnapshot(queryClient, bid);
+      else patchSnapshot(queryClient, bid, response.boardVersion, (s) => patch(s, response, vars));
+      if (options.refetch) void invalidateSnapshot(queryClient, bid);
       if (options.archive) void queryClient.invalidateQueries({ queryKey: archiveItemsKey(bid) });
       if (options.refreshLists) return refreshBoardLists(queryClient);
     },
@@ -234,8 +281,9 @@ export function useDeleteBoard(bid: string, onDeleted?: () => unknown) {
   return useMutation({
     mutationKey: deleteBoardMutationKey(bid),
     meta: INLINE,
-    mutationFn: (input: DeleteBoardInput) =>
-      apiFetch<void>(`/boards/${bid}`, { method: 'DELETE', body: input }),
+    mutationFn: async (input: DeleteBoardInput) => {
+      await ignoreNotFound(apiFetch<void>(`/boards/${bid}`, { method: 'DELETE', body: input }));
+    },
     onSuccess: async () => {
       await refreshBoardLists(queryClient);
       await onDeleted?.();
@@ -389,14 +437,17 @@ export function useArchiveCard(bid: string) {
   );
 }
 
+/** A 404 (the card is already gone, e.g. a replayed delete) counts as success. */
 export function useDeleteCard(bid: string) {
   return useBoardMutation(
     bid,
     (cardId: string, clientMutationId) =>
-      apiFetch<WithBoardVersion<object>>(`/cards/${cardId}`, {
-        method: 'DELETE',
-        clientMutationId,
-      }),
+      ignoreNotFound(
+        apiFetch<WithBoardVersion<object>>(`/cards/${cardId}`, {
+          method: 'DELETE',
+          clientMutationId,
+        }),
+      ),
     (s, _response, cardId) => ({ ...s, cards: s.cards.filter((c) => c.id !== cardId) }),
     { archive: true },
   );
@@ -440,13 +491,16 @@ interface MoveContext {
 /**
  * Optimistic move: the card jumps in the cached snapshot at once. Only the moved card is ever
  * rolled back or confirmed, and only while it still holds this move's optimistic values, so
- * overlapping moves, late responses and newer cache versions are never overwritten; whenever a
- * move could not be applied cleanly the snapshot is refetched once the last move settles.
+ * overlapping moves, late responses and newer cache versions are never overwritten. A refetch
+ * would undo moves still in flight, so whenever the snapshot needs one meanwhile (a move could
+ * not be applied cleanly, a response skipped versions, a refetch was cancelled) it is only marked
+ * invalidated, and the last move of the board to settle (from any hook) refetches it.
  * Unlike the form mutations this one toasts (there is no inline place for the error).
  */
 export function useMoveCard(bid: string) {
   const queryClient = useQueryClient();
-  const dirty = useRef(false);
+  const markStale = () =>
+    queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true, refetchType: 'none' });
   const holdsOptimistic = (card: CardSummary | undefined, { optimistic }: MoveContext) =>
     !!card &&
     !!optimistic &&
@@ -454,7 +508,9 @@ export function useMoveCard(bid: string) {
     card.position === optimistic.position;
   const cardOf = (cardId: string) =>
     queryClient.getQueryData<BoardSnapshot>(boardKey(bid))?.cards.find((c) => c.id === cardId);
-  const updateCard = (cardId: string, change: Partial<CardSummary>, boardVersion?: string) =>
+  const updateCard = (cardId: string, change: Partial<CardSummary>, boardVersion?: string) => {
+    // Setting the data clears a pending invalidation, which must not be lost.
+    const stale = queryClient.getQueryState(boardKey(bid))?.isInvalidated;
     queryClient.setQueryData<BoardSnapshot>(boardKey(bid), (s) =>
       s
         ? {
@@ -464,17 +520,22 @@ export function useMoveCard(bid: string) {
           }
         : s,
     );
+    if (stale) void markStale();
+  };
 
   return useMutation<WithBoardVersion<MoveCardResult>, Error, MoveCardVariables, MoveContext>({
     mutationKey: moveCardMutationKey(bid),
-    mutationFn: ({ cardId, ...input }) =>
+    mutationFn: ({ cardId, ...input }, context) =>
       apiFetch<WithBoardVersion<MoveCardResult>>(`/cards/${cardId}/move`, {
         method: 'POST',
         body: input,
-        clientMutationId: newMutationId(),
+        clientMutationId: mutationIdOf(context),
       }),
     onMutate: async (vars) => {
+      const fetching = queryClient.getQueryState(boardKey(bid))?.fetchStatus === 'fetching';
       await queryClient.cancelQueries({ queryKey: boardKey(bid), exact: true });
+      // The cancelled refetch is still owed: redo it once the moves settle.
+      if (fetching) await markStale();
       const snapshot = queryClient.getQueryData<BoardSnapshot>(boardKey(bid));
       const card = snapshot?.cards.find((c) => c.id === vars.cardId);
       if (!snapshot || !card) return { cardId: vars.cardId };
@@ -490,26 +551,26 @@ export function useMoveCard(bid: string) {
       if (!context?.from) return;
       if (holdsOptimistic(cardOf(context.cardId), context))
         updateCard(context.cardId, context.from);
-      else dirty.current = true; // something else moved the card meanwhile: let the server say where
+      else return markStale(); // something else moved the card meanwhile: let the server say where
     },
     onSuccess: ({ position, boardVersion }, vars, context) => {
       const current = queryClient.getQueryData<BoardSnapshot>(boardKey(bid));
-      if (
-        current &&
-        context &&
-        holdsOptimistic(cardOf(vars.cardId), context) &&
-        isNewer(boardVersion, current.boardVersion)
-      ) {
+      const ahead = current ? versionsAhead(boardVersion, current.boardVersion) : 0n;
+      if (context && holdsOptimistic(cardOf(vars.cardId), context) && ahead > 0n) {
         updateCard(vars.cardId, { columnId: vars.toColumnId, position }, boardVersion);
+        // Versions in between are someone else's changes, missing from the cache.
+        if (ahead > 1n) return markStale();
       } else {
-        dirty.current = true;
+        return markStale();
       }
     },
     onSettled: () => {
-      // This move still counts as in flight here; refetch only when the last one settles.
-      if (dirty.current && queryClient.isMutating({ mutationKey: moveCardMutationKey(bid) }) <= 1) {
-        dirty.current = false;
-        return queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true });
+      // This move still counts as in flight here; refetch only when the board's last one settles.
+      if (
+        queryClient.isMutating({ mutationKey: moveCardMutationKey(bid) }) <= 1 &&
+        queryClient.getQueryState(boardKey(bid))?.isInvalidated
+      ) {
+        return queryClient.refetchQueries({ queryKey: boardKey(bid), exact: true });
       }
     },
   });

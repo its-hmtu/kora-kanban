@@ -177,6 +177,61 @@ describe('board mutations', () => {
     expect('boardVersion' in cached().board).toBe(false);
   });
 
+  it('the next version is applied without a refetch', async () => {
+    seed();
+    stub({
+      [`PATCH /boards/${BID}`]: () => json({ ...board({ name: 'New' }), boardVersion: '6' }),
+    });
+    const { result } = renderHook(() => useUpdateBoard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ name: 'New' });
+    });
+    expect(cached().boardVersion).toBe('6');
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(false);
+  });
+
+  it('a response that skips versions is applied and the missed changes are refetched', async () => {
+    seed();
+    stub({
+      [`PATCH /boards/${BID}`]: () => json({ ...board({ name: 'New' }), boardVersion: '7' }),
+    });
+    const { result } = renderHook(() => useUpdateBoard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ name: 'New' });
+    });
+    expect(cached().board.name).toBe('New');
+    expect(cached().boardVersion).toBe('7');
+    // Version 6 (someone else's change) is not in the cache: refetch it.
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+  });
+
+  it('applying the next version keeps a pending invalidation', async () => {
+    seed();
+    await client.invalidateQueries({ queryKey: boardKey(BID), refetchType: 'none' });
+    stub({
+      [`PATCH /boards/${BID}`]: () => json({ ...board({ name: 'New' }), boardVersion: '6' }),
+    });
+    const { result } = renderHook(() => useUpdateBoard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ name: 'New' });
+    });
+    expect(cached().board.name).toBe('New');
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+  });
+
+  it('a response at the cached version is not applied and the snapshot is refetched', async () => {
+    seed();
+    stub({
+      [`PATCH /boards/${BID}`]: () => json({ ...board({ name: 'Same' }), boardVersion: '5' }),
+    });
+    const { result } = renderHook(() => useUpdateBoard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ name: 'Same' });
+    });
+    expect(cached().board.name).toBe('Roadmap');
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+  });
+
   it('a response older than the cached version does not overwrite the snapshot', async () => {
     seed();
     stub({
@@ -326,6 +381,106 @@ describe('card mutations', () => {
     });
     expect(cached().cards.map((c) => c.id)).toEqual(['k3']);
     expect(cached().boardVersion).toBe('7');
+  });
+});
+
+describe('replays', () => {
+  const retrying = () =>
+    new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: 1, retryDelay: 0 } },
+    });
+  const flaky = (ok: () => Response) => {
+    let calls = 0;
+    return () => (++calls === 1 ? Promise.reject(new TypeError('network down')) : ok());
+  };
+  const cmids = (method: string, path: string) =>
+    hit(method, path).map(([, i]) => (i!.headers as Headers).get('X-Client-Mutation-Id'));
+
+  it('a retried board mutation reuses its clientMutationId', async () => {
+    client = retrying();
+    seed();
+    stub({
+      [`POST /columns/c1/cards`]: flaky(() =>
+        json({ ...card('k4', 'c1', 'a2'), boardVersion: '6' }, 201),
+      ),
+    });
+    const { result } = renderHook(() => useCreateCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ columnId: 'c1', title: 'k4' });
+    });
+    const ids = cmids('POST', '/columns/c1/cards');
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(UUID);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('each mutate call gets its own clientMutationId', async () => {
+    seed();
+    stub({
+      'POST /cards/k1/archive': () => json({ ...card('k1', 'c1', 'a0'), boardVersion: '6' }),
+    });
+    const { result } = renderHook(() => useArchiveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('k1');
+      await result.current.mutateAsync('k1');
+    });
+    const ids = cmids('POST', '/cards/k1/archive');
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it('a retried move reuses its clientMutationId', async () => {
+    client = retrying();
+    seed();
+    stub({ 'POST /cards/k3/move': flaky(() => json({ position: 'a0V', boardVersion: '6' })) });
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    const ids = cmids('POST', '/cards/k3/move');
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(UUID);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('useDeleteCard treats 404 (an already-deleted card) as success', async () => {
+    seed();
+    stub({
+      'DELETE /cards/k9': () => json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404),
+    });
+    const { result } = renderHook(() => useDeleteCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('k9');
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+  });
+
+  it('useDeleteCard still fails on other errors', async () => {
+    seed();
+    stub({
+      'DELETE /cards/k9': () => json({ error: { code: 'FORBIDDEN', message: 'No' } }, 409),
+    });
+    const { result } = renderHook(() => useDeleteCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('k9').catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  it('useDeleteBoard treats 404 (a replayed delete) as success', async () => {
+    seed();
+    const onDeleted = vi.fn();
+    stub({
+      [`DELETE /boards/${BID}`]: () =>
+        json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404),
+    });
+    const { result } = renderHook(() => useDeleteBoard(BID, onDeleted), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ confirm: 'Roadmap' });
+    });
+    expect(onDeleted).toHaveBeenCalled();
+    expect(client.getQueryData(boardKey(BID))).toBeUndefined();
   });
 });
 
@@ -522,5 +677,108 @@ describe('useMoveCard concurrency', () => {
     });
     expect(cached()).toEqual(newer);
     expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+  });
+
+  it('a move response that skips versions is applied, then the snapshot is refetched', async () => {
+    const server = snapshot();
+    server.boardVersion = '7';
+    let gets = 0;
+    stub({
+      'GET /boards/b1': () => {
+        gets += 1;
+        return json(server);
+      },
+      'POST /cards/k3/move': () => json({ position: 'a0V', boardVersion: '7' }),
+    });
+    seed();
+    renderHook(() => useBoard(BID), { wrapper });
+    await waitFor(() => expect(client.getQueryState(boardKey(BID))?.fetchStatus).toBe('idle'));
+    const before = gets;
+    seed();
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    await waitFor(() => expect(gets).toBe(before + 1));
+    await waitFor(() => expect(cached()).toEqual(server));
+  });
+
+  it('a move response at the next version is applied without a refetch', async () => {
+    seed();
+    stub({ 'POST /cards/k3/move': () => json({ position: 'a0V', boardVersion: '6' }) });
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    expect(find('k3')).toMatchObject({ columnId: 'c1', position: 'a0V' });
+    expect(cached().boardVersion).toBe('6');
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(false);
+  });
+
+  it('a stale move in one hook is refetched when another hook’s last move settles', async () => {
+    const server = snapshot();
+    server.boardVersion = '8';
+    let gets = 0;
+    const g = gates();
+    const b = g.wait('b');
+    stub({
+      'GET /boards/b1': () => {
+        gets += 1;
+        return json(server);
+      },
+      // Not newer than the cache: this hook cannot apply it.
+      'POST /cards/k3/move': () => json({ position: 'a0V', boardVersion: '5' }),
+      'POST /cards/k1/move': async () => {
+        await b;
+        return json({ position: 'a5', boardVersion: '6' });
+      },
+    });
+    seed();
+    renderHook(() => useBoard(BID), { wrapper });
+    await waitFor(() => expect(client.getQueryState(boardKey(BID))?.fetchStatus).toBe('idle'));
+    seed();
+    const before = gets;
+    const one = renderHook(() => useMoveCard(BID), { wrapper });
+    const two = renderHook(() => useMoveCard(BID), { wrapper });
+    act(() => {
+      two.result.current.mutate({ cardId: 'k1', toColumnId: 'c2' });
+    });
+    await waitFor(() => expect(find('k1').columnId).toBe('c2'));
+    await act(async () => {
+      await one.result.current.mutateAsync({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    // A move is still in flight: no refetch yet, but the snapshot is marked stale.
+    expect(gets).toBe(before);
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
+    g.releases.b!();
+    await waitFor(() => expect(two.result.current.isPending).toBe(false));
+    await waitFor(() => expect(gets).toBe(before + 1));
+    await waitFor(() => expect(cached()).toEqual(server));
+  });
+
+  it('a snapshot refetch cancelled by a move is redone once the move settles', async () => {
+    const server = snapshot();
+    server.boardVersion = '8';
+    let gets = 0;
+    const g = gates();
+    const firstGet = g.wait('get');
+    stub({
+      'GET /boards/b1': async () => {
+        gets += 1;
+        if (gets === 1) await firstGet;
+        return json(server);
+      },
+      'POST /cards/k3/move': () => json({ position: 'a0V', boardVersion: '6' }),
+    });
+    seed();
+    renderHook(() => useBoard(BID), { wrapper });
+    await waitFor(() => expect(client.getQueryState(boardKey(BID))?.fetchStatus).toBe('fetching'));
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    g.releases.get!();
+    await waitFor(() => expect(gets).toBe(2));
+    await waitFor(() => expect(cached()).toEqual(server));
   });
 });
