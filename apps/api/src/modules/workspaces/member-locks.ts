@@ -49,15 +49,33 @@ export const hasOtherActiveOwner = (
   );
 
 /**
+ * Refuses (401) when the request's session no longer exists. Sessions are served from a cache, so
+ * a request authenticated just before its sessions were revoked (OAuth takeover, sign-out
+ * everywhere) can still be running; call this after taking the locks that make it wait for the
+ * revoking transaction, in a new statement, so it sees that commit.
+ */
+export async function assertSessionActive(
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+): Promise<void> {
+  const [session] = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "Session" WHERE "id" = ${sessionId}::uuid`;
+  if (!session) throw new DomainError(ErrorCode.UNAUTHENTICATED, 401);
+}
+
+/**
  * For every path that INSERTS a membership for `userId` (workspace creation, invitation accept):
  * holds the user row `FOR SHARE` until the caller's transaction ends and refuses (401) when the
- * account is deleted. `DELETE /me` takes that row `FOR UPDATE` first, so either the insert waits
- * and then sees the deletion, or the deletion waits and then sees (and locks) the new membership.
- * Returns the user's (committed) email and verification time.
+ * account is deleted or the request's session (`sessionId`) was revoked meanwhile. `DELETE /me`
+ * (`FOR UPDATE`) and the OAuth takeover (`FOR NO KEY UPDATE`, which also deletes the sessions)
+ * lock that row first, so either the insert waits and then sees the change, or the other side
+ * waits and then sees (and locks) the new membership. Returns the user's (committed) email and
+ * verification time.
  */
 export async function lockUserForMembership(
   tx: Prisma.TransactionClient,
   userId: string,
+  sessionId: string,
 ): Promise<{ email: string; emailVerifiedAt: Date | null }> {
   const [user] = await tx.$queryRaw<
     { email: string; emailVerifiedAt: Date | null; deletedAt: Date | null }[]
@@ -66,5 +84,6 @@ export async function lockUserForMembership(
     WHERE "id" = ${userId}::uuid
     FOR SHARE`;
   if (!user || user.deletedAt) throw new DomainError(ErrorCode.UNAUTHENTICATED, 401);
+  await assertSessionActive(tx, sessionId);
   return { email: user.email, emailVerifiedAt: user.emailVerifiedAt };
 }

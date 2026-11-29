@@ -18,8 +18,7 @@ import { CryptoService } from '../../../infra/crypto/crypto.service';
 import { MailService } from '../../../infra/mail/mail.service';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { CLOCK, type Clock } from '../../auth/session.service';
-import { lockUserForMembership } from '../member-locks';
-import { WorkspaceAccessResolver } from '../workspace-access.resolver';
+import { assertSessionActive, lockUserForMembership } from '../member-locks';
 
 /** An invitation is valid for 7 days (data-model.md "Invitation"). */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -66,7 +65,6 @@ export class InvitationsService {
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     private readonly mail: MailService,
-    private readonly access: WorkspaceAccessResolver,
     @Inject(APP_CONFIG) private readonly config: Env,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -75,24 +73,37 @@ export class InvitationsService {
    * Creates an invite. Inviting an Admin needs "Invite or promote to Admin". An email invite to an
    * existing member → 409 CONFLICT; a pending invite for the same address is revoked and replaced,
    * and the invitation email is enqueued after commit. `url` is the only copy of the token.
+   *
+   * The inviter's access is decided inside the transaction, from locked rows: the workspace row
+   * `FOR KEY SHARE` (the same order as `accept`), then the inviter's own member row `FOR SHARE`
+   * (gone → 404, role without the permission → 403), then the request's session must still exist
+   * (401). A member removal or role change (`FOR UPDATE` on that row), workspace deletion or OAuth
+   * takeover either waits for this invite (and then sees it) or makes this request fail.
    */
   async create(
     workspaceId: string,
     inviterId: string,
+    sessionId: string,
     { email, role }: CreateInvitationInput,
   ): Promise<{ invitation: InvitationDto; url: string }> {
-    const access = await this.access.resolve(workspaceId, inviterId);
-    if (!access?.workspaceRole) throw notFound();
-    if (
-      role === 'ADMIN' &&
-      !hasWorkspacePermission(access.workspaceRole, 'workspace.members.inviteAdmin')
-    ) {
-      throw new DomainError(ErrorCode.FORBIDDEN, 403);
-    }
-
     const token = this.crypto.randomToken(TOKEN_BYTES);
     const expiresAt = new Date(this.clock.now().getTime() + INVITATION_TTL_MS);
     const invitation = await this.prisma.client.$transaction(async (tx) => {
+      const [ws] = await tx.$queryRaw<unknown[]>`
+        SELECT 1 FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR KEY SHARE`;
+      if (!ws) throw notFound();
+      const [inviter] = await tx.$queryRaw<{ role: WorkspaceRole }[]>`
+        SELECT "role"::text AS "role" FROM "WorkspaceMember"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${inviterId}::uuid
+        FOR SHARE`;
+      if (!inviter) throw notFound();
+      if (
+        !hasWorkspacePermission(inviter.role, 'workspace.members.invite') ||
+        (role === 'ADMIN' && !hasWorkspacePermission(inviter.role, 'workspace.members.inviteAdmin'))
+      ) {
+        throw new DomainError(ErrorCode.FORBIDDEN, 403);
+      }
+      await assertSessionActive(tx, sessionId);
       if (email !== undefined) {
         // Serializes invites for one address, so "revoke and replace" leaves one pending invite.
         await tx.$executeRaw`
@@ -196,10 +207,14 @@ export class InvitationsService {
    * Locks, in order: the workspace row `FOR KEY SHARE` (a workspace delete takes it `FOR UPDATE`
    * first too, so one waits for the other; renames do not conflict), the invite row `FOR UPDATE`
    * (serializes with revoke and other accepts) and the user row `FOR SHARE`
-   * (`lockUserForMembership`, against `DELETE /me`). An invite found expired by time is marked
+   * (`lockUserForMembership`, against `DELETE /me` and the OAuth takeover; a revoked session → 401). An invite found expired by time is marked
    * EXPIRED (committed) and answered with 404.
    */
-  async accept(token: string, userId: string): Promise<{ workspace: WorkspaceSummary }> {
+  async accept(
+    token: string,
+    userId: string,
+    sessionId: string,
+  ): Promise<{ workspace: WorkspaceSummary }> {
     const tokenHash = this.crypto.sha256(token);
     const workspace = await this.prisma.client.$transaction(async (tx) => {
       const found = await tx.invitation.findUnique({
@@ -222,7 +237,7 @@ export class InvitationsService {
         return null;
       }
 
-      const user = await lockUserForMembership(tx, userId);
+      const user = await lockUserForMembership(tx, userId, sessionId);
       if (invite.email !== null) {
         if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
           throw new DomainError(ErrorCode.FORBIDDEN, 403, { reason: 'EMAIL_MISMATCH' });

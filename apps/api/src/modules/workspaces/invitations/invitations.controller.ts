@@ -6,12 +6,12 @@ import {
   type InvitationPreview,
   type WorkspaceSummary,
 } from '@kora/shared';
-import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { CurrentSession, CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Public } from '../../../common/decorators/public.decorator';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { ZodBody } from '../../../common/pipes/zod-validation.pipe';
 import { AuthThrottle } from '../../../infra/throttler/use-throttler.decorator';
-import type { AuthUser } from '../../auth/auth.types';
+import type { AuthUser, SessionInfo } from '../../auth/auth.types';
 import { InvitationsService } from './invitations.service';
 
 const WORKSPACE = { resource: 'workspace', param: 'wid' } as const;
@@ -36,9 +36,10 @@ export class InvitationsController {
   create(
     @Param('wid') wid: string,
     @CurrentUser() user: AuthUser,
+    @CurrentSession() session: SessionInfo,
     @ZodBody(createInvitationSchema) body: CreateInvitationInput,
   ): Promise<{ invitation: InvitationDto; url: string }> {
-    return this.invitations.create(wid, user.id, body);
+    return this.invitations.create(wid, user.id, session.id, body);
   }
 
   @RequirePermission('workspace.members.invite', WORKSPACE)
@@ -62,7 +63,8 @@ export class InvitationsController {
   accept(
     @Param('token') token: string,
     @CurrentUser() user: AuthUser,
+    @CurrentSession() session: SessionInfo,
   ): Promise<{ workspace: WorkspaceSummary }> {
-    return this.invitations.accept(token, user.id);
+    return this.invitations.accept(token, user.id, session.id);
   }
 }

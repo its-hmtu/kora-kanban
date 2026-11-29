@@ -9,10 +9,10 @@ import {
   type WorkspaceDetail,
   type WorkspaceSummary,
 } from '@kora/shared';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentSession, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { ZodBody } from '../../common/pipes/zod-validation.pipe';
-import type { AuthUser } from '../auth/auth.types';
+import type { AuthUser, SessionInfo } from '../auth/auth.types';
 import { WorkspacesService } from './workspaces.service';
 
 const WORKSPACE = { resource: 'workspace', param: 'wid' } as const;
@@ -30,9 +30,10 @@ export class WorkspacesController {
   @Post()
   create(
     @CurrentUser() user: AuthUser,
+    @CurrentSession() session: SessionInfo,
     @ZodBody(createWorkspaceSchema) body: CreateWorkspaceInput,
   ): Promise<WorkspaceDetail> {
-    return this.workspaces.create(user.id, body);
+    return this.workspaces.create(user.id, session.id, body);
   }
 
   @RequirePermission('workspace.view', WORKSPACE)

@@ -734,4 +734,131 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     expect([204, 404]).toContain((await deletion!).status);
     expect(await prisma.client.workspace.findUnique({ where: { id: squat.id } })).toBeNull();
   });
+
+  /**
+   * Runs the victim's OAuth login and, while the takeover holds all of its locks (it is parked on
+   * deleting the squatter's sessions, its last step), sends `squatterRequest` with the squatter's
+   * still-valid session; returns both once the takeover has committed.
+   */
+  async function duringTakeover(
+    squatter: { id: string; email: string },
+    squatterRequest: () => Promise<Response>,
+  ): Promise<{ takeover: Response; inFlight: Response }> {
+    let takeover: Promise<{ res: Response }> | undefined;
+    let inFlight: Promise<Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Session" WHERE "userId" = ${squatter.id}::uuid FOR UPDATE`;
+        takeover = signInWith('google', profile({ email: squatter.email }));
+        await waitForLockWaiter(1, '%DELETE FROM "Session"%');
+        inFlight = squatterRequest();
+        await waitForLockWaiter(1, '%FOR SHARE%');
+      },
+      { timeout: 15_000 },
+    );
+    const [{ res }, inFlightRes] = await Promise.all([takeover!, inFlight!]);
+    return { takeover: res, inFlight: inFlightRes };
+  }
+
+  it('an invite the squatter sends during the takeover does not survive it', async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+    const otherOwner = await createUser();
+    const other = await createWorkspace({ createdById: otherOwner.id });
+    await addMember(other.id, otherOwner.id, 'OWNER');
+    await addMember(other.id, squatter.id, 'ADMIN');
+
+    const { takeover, inFlight } = await duringTakeover(squatter, () =>
+      squatterAgent
+        .post(`${API}/workspaces/${other.id}/invitations`)
+        .send({ role: 'MEMBER' })
+        .then((r) => r),
+    );
+
+    expect(takeover.headers.location).toBe(`${appUrl}/`);
+    expect([401, 404]).toContain(inFlight.status);
+    expect(
+      await prisma.client.invitation.count({
+        where: { invitedById: squatter.id, status: 'PENDING' },
+      }),
+    ).toBe(0);
+  });
+
+  it('an invite the squatter accepts during the takeover adds no membership', async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+    const accomplice = await createUser();
+    const lair = await createWorkspace({ createdById: accomplice.id });
+    await addMember(lair.id, accomplice.id, 'OWNER');
+    const sent = await (
+      await agentFor(accomplice)
+    )
+      .post(`${API}/workspaces/${lair.id}/invitations`)
+      .send({ role: 'MEMBER' })
+      .expect(201);
+    const token = new URL((sent.body as { url: string }).url).pathname.split('/').pop()!;
+
+    const { takeover, inFlight } = await duringTakeover(squatter, () =>
+      squatterAgent.post(`${API}/invitations/${token}/accept`).then((r) => r),
+    );
+
+    expect(takeover.headers.location).toBe(`${appUrl}/`);
+    expect(inFlight.status).toBe(401);
+    expect(await prisma.client.workspaceMember.count({ where: { userId: squatter.id } })).toBe(0);
+  });
+
+  it('a workspace the squatter creates during the takeover is not created', async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+
+    const { takeover, inFlight } = await duringTakeover(squatter, () =>
+      squatterAgent
+        .post(`${API}/workspaces`)
+        .send({ name: 'Late' })
+        .then((r) => r),
+    );
+
+    expect(takeover.headers.location).toBe(`${appUrl}/`);
+    expect(inFlight.status).toBe(401);
+    expect(await prisma.client.workspaceMember.count({ where: { userId: squatter.id } })).toBe(0);
+    expect(await prisma.client.workspace.count({ where: { name: 'Late' } })).toBe(0);
+  });
+
+  it('a squatter DELETE /me committing mid-takeover makes the login start a fresh account', async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+    // Co-owned, so the squatter may delete their account; its row parks the takeover.
+    const coOwner = await createUser();
+    const ws = await createWorkspace({ createdById: coOwner.id });
+    await addMember(ws.id, coOwner.id, 'OWNER');
+    await addMember(ws.id, squatter.id, 'OWNER');
+    // The sole-owned "Squat" would block DELETE /me (409): hand it to the co-Owner.
+    await prisma.client.workspaceMember.updateMany({
+      where: { userId: squatter.id, workspace: { name: 'Squat' } },
+      data: { role: 'ADMIN' },
+    });
+    const squatWs = await prisma.client.workspace.findFirstOrThrow({ where: { name: 'Squat' } });
+    await addMember(squatWs.id, coOwner.id, 'OWNER');
+    const email = squatter.email;
+    const p = profile({ email });
+
+    let takeover: ReturnType<typeof signInWith> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Workspace" WHERE "id" = ${ws.id}::uuid FOR UPDATE`;
+        takeover = signInWith('github', p);
+        await waitForLockWaiter(1, '%FROM "Workspace"%');
+        await squatterAgent.delete(`${API}/me`).expect(204);
+      },
+      { timeout: 15_000 },
+    );
+    const { res, agent } = await takeover!;
+
+    expect(res.headers.location).toBe(`${appUrl}/`);
+    const fresh = await prisma.client.user.findUniqueOrThrow({ where: { email } });
+    expect(fresh.id).not.toBe(squatter.id);
+    expect(fresh.emailVerifiedAt).toBeInstanceOf(Date);
+    const link = await prisma.client.oAuthAccount.findFirstOrThrow({
+      where: { providerUserId: p.providerUserId },
+    });
+    expect(link.userId).toBe(fresh.id);
+    expect(await prisma.client.oAuthAccount.count({ where: { userId: squatter.id } })).toBe(0);
+    expect((await whoAmI(agent).expect(200)).body).toEqual({ id: fresh.id });
+  });
 });

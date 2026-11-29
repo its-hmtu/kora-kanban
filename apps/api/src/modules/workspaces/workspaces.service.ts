@@ -77,16 +77,20 @@ export class WorkspacesService {
 
   /**
    * Creates the workspace with the caller as its OWNER, in one transaction that holds the caller's
-   * user row (`lockUserForMembership`; a deleted account → 401). The slug comes from the name; when
+   * user row (`lockUserForMembership`; a deleted account or revoked session → 401). The slug comes from the name; when
    * taken, a random suffix is added and the transaction retried.
    */
-  async create(userId: string, { name }: CreateWorkspaceInput): Promise<WorkspaceDetail> {
+  async create(
+    userId: string,
+    sessionId: string,
+    { name }: CreateWorkspaceInput,
+  ): Promise<WorkspaceDetail> {
     const base = slugify(name);
     for (let attempt = 0; ; attempt++) {
       const slug = attempt === 0 ? base : withSlugSuffix(base);
       try {
         const ws = await this.prisma.client.$transaction(async (tx) => {
-          await lockUserForMembership(tx, userId);
+          await lockUserForMembership(tx, userId, sessionId);
           return tx.workspace.create({
             data: {
               name,

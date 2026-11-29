@@ -41,6 +41,9 @@ const NAME_MAX = 100;
 const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
+/** The account to take over was deleted after it was read; a retry starts over without it. */
+class TakeoverTargetDeletedError extends Error {}
+
 /** First 100 code points (never splits a surrogate pair). */
 const truncate = (value: string) => Array.from(value).slice(0, NAME_MAX).join('');
 
@@ -148,12 +151,15 @@ export class OAuthService {
     return `${this.appUrl()}${flow.next ?? '/'}`;
   }
 
-  /** Retries once when a concurrent first sign-in won a unique index (user email or account). */
+  /**
+   * Retries once when a concurrent first sign-in won a unique index (user email or account), or
+   * when the account being taken over was deleted meanwhile (its email is then free).
+   */
   private async resolveUser(provider: OAuthProvider, profile: OAuthProfile): Promise<Resolution> {
     try {
       return await this.resolveUserOnce(provider, profile);
     } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
+      if (!isUniqueViolation(error) && !(error instanceof TakeoverTargetDeletedError)) throw error;
       return this.resolveUserOnce(provider, profile);
     }
   }
@@ -203,6 +209,12 @@ export class OAuthService {
         if (!existing.emailVerifiedAt) {
           // First: it locks workspace rows, which must come before any lock on the user row.
           accessChanges = await removeAllWorkspaceAccess(tx, existing.id);
+          // `existing` was read without a lock; the user row is locked now, so re-check it.
+          const { deletedAt } = await tx.user.findUniqueOrThrow({
+            where: { id: existing.id },
+            select: { deletedAt: true },
+          });
+          if (deletedAt) throw new TakeoverTargetDeletedError();
         }
         await tx.oAuthAccount.create({ data: { ...account, userId: existing.id } });
         if (!existing.emailVerifiedAt) {
