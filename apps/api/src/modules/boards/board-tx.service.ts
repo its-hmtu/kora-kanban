@@ -28,6 +28,12 @@ export interface TouchedRows {
   cards?: string[];
 }
 
+/**
+ * What `fn` returns. `result` must be JSON-safe (DTOs with ISO dates; no bigint, no class
+ * instances): it is stored as JSON, and a replay returns that JSON form. Only successful
+ * mutations are recorded: when `fn` (or anything after it) throws, the transaction rolls back and
+ * no ProcessedMutation is kept, so a retry with the same clientMutationId executes again.
+ */
 export interface MutationOutcome<T> {
   result: T;
   /** At least one (Constitution: auditability); none → `Error('mutation without activity')`. */
@@ -42,6 +48,11 @@ export interface CreateOutcome<T> extends MutationOutcome<T> {
 }
 
 export interface BoardTxOptions {
+  /**
+   * Name of the operation (e.g. `cards.move`), required with a clientMutationId: a replay whose
+   * board or operation differs from the stored one is a 409 CONFLICT, not a replay.
+   */
+  operation?: string;
   /** HTTP status of the response, stored so a replay answers with the same one. Default 200. */
   status?: number;
 }
@@ -59,11 +70,34 @@ type Tx = Prisma.TransactionClient;
 /** Thrown inside the transaction to roll it back when a concurrent duplicate won the race. */
 class DuplicateMutation extends Error {}
 
+/** The ProcessedMutation `response` column. */
+interface StoredMutation<T> extends BoardTxResult<T> {
+  boardId: string;
+  operation: string;
+}
+
+/** What a clientMutationId must match to replay; `boardId` null for a create. */
+interface ReplayKey {
+  actorId: string | null;
+  boardId: string | null;
+  operation: string;
+}
+
+/**
+ * Interactive transaction limits. Waits for the Board row lock happen inside the transaction and
+ * count toward `timeout`, so it leaves room for several queued mutations of one busy board;
+ * `maxWait` bounds the wait for a pool connection.
+ */
+const TX_LIMITS = { maxWait: 10_000, timeout: 15_000 } as const;
+
 /**
  * One transaction per board mutation (research B6):
  *
- * 1. A `clientMutationId` already in `ProcessedMutation` replays the stored response (another
- *    user's id → 409 CONFLICT) without running anything.
+ * 1. A `clientMutationId` already in `ProcessedMutation` replays the stored response without
+ *    running anything (another user's id, another board or another operation → 409 CONFLICT).
+ *    Otherwise the transaction first claims the id (inserts the ProcessedMutation row): a
+ *    concurrent duplicate blocks on that insert until the first commits, then rolls back and
+ *    replays, so it never runs `fn` against the state the first one produced.
  * 2. The Board row is locked `FOR UPDATE` first (global lock order in `member-locks.ts`:
  *    Workspace → … → Board → Column/Card rows), so mutations of one board run one at a time.
  * 3. `fn(tx)` makes the change and describes it.
@@ -88,7 +122,7 @@ export class BoardTxService {
     fn: (tx: Tx) => Promise<MutationOutcome<T>>,
     options: BoardTxOptions = {},
   ): Promise<BoardTxResult<T>> {
-    return this.execute(actorId, clientMutationId, options, async (tx) => {
+    return this.execute(boardId, actorId, clientMutationId, options, async (tx) => {
       const locked = await tx.$queryRaw<unknown[]>`
         SELECT 1 FROM "Board" WHERE "id" = ${boardId}::uuid FOR UPDATE`;
       if (locked.length === 0) throw new DomainError(ErrorCode.NOT_FOUND, 404);
@@ -106,30 +140,35 @@ export class BoardTxService {
     fn: (tx: Tx) => Promise<CreateOutcome<T>>,
     options: BoardTxOptions = {},
   ): Promise<BoardTxResult<T>> {
-    return this.execute(actorId, clientMutationId, options, fn);
+    return this.execute(null, actorId, clientMutationId, options, fn);
   }
 
   private async execute<T>(
+    boardId: string | null,
     actorId: string | null,
     clientMutationId: string | null,
     options: BoardTxOptions,
     body: (tx: Tx) => Promise<CreateOutcome<T>>,
   ): Promise<BoardTxResult<T>> {
-    if (clientMutationId !== null && actorId === null) {
-      throw new Error('the system actor cannot send a clientMutationId');
-    }
     const status = options.status ?? 200;
+    const operation = options.operation ?? '';
     if (clientMutationId !== null) {
-      const stored = await this.replay<T>(clientMutationId, actorId);
+      if (actorId === null) throw new Error('the system actor cannot send a clientMutationId');
+      if (!operation) throw new Error('a clientMutationId needs an operation name');
+    }
+    const key: ReplayKey = { actorId, boardId, operation };
+    if (clientMutationId !== null) {
+      const stored = await this.replay<T>(clientMutationId, key);
       if (stored) return stored;
     }
     try {
-      return await this.prisma.client.$transaction((tx) =>
-        this.apply(tx, actorId, clientMutationId, status, body),
+      return await this.prisma.client.$transaction(
+        (tx) => this.apply(tx, actorId, clientMutationId, operation, status, body),
+        TX_LIMITS,
       );
     } catch (err) {
       if (!(err instanceof DuplicateMutation) || clientMutationId === null) throw err;
-      const stored = await this.replay<T>(clientMutationId, actorId);
+      const stored = await this.replay<T>(clientMutationId, key);
       if (!stored) throw new Error('processed mutation vanished', { cause: err });
       return stored;
     }
@@ -139,9 +178,19 @@ export class BoardTxService {
     tx: Tx,
     actorId: string | null,
     clientMutationId: string | null,
+    operation: string,
     status: number,
     body: (tx: Tx) => Promise<CreateOutcome<T>>,
   ): Promise<BoardTxResult<T>> {
+    if (clientMutationId !== null && actorId !== null) {
+      // Claim the id before anything else; a concurrent holder makes this wait for its outcome.
+      const claimed = await tx.$executeRaw`
+        INSERT INTO "ProcessedMutation" ("clientMutationId", "userId", "response")
+        VALUES (${clientMutationId}::uuid, ${actorId}::uuid, '{}'::jsonb)
+        ON CONFLICT ("clientMutationId") DO NOTHING`;
+      if (claimed === 0) throw new DuplicateMutation();
+    }
+
     const { boardId, result, activity, events, touched } = await body(tx);
     if (activity.length === 0) throw new Error('mutation without activity');
 
@@ -186,13 +235,11 @@ export class BoardTxService {
     if (actorId !== null && touched) await this.markUpdated(tx, boardId, actorId, touched);
 
     const response: BoardTxResult<T> = { result, boardVersion, status };
-    if (clientMutationId !== null && actorId !== null) {
-      const stored = JSON.stringify(response);
-      const inserted = await tx.$executeRaw`
-        INSERT INTO "ProcessedMutation" ("clientMutationId", "userId", "response")
-        VALUES (${clientMutationId}::uuid, ${actorId}::uuid, ${stored}::jsonb)
-        ON CONFLICT ("clientMutationId") DO NOTHING`;
-      if (inserted === 0) throw new DuplicateMutation();
+    if (clientMutationId !== null) {
+      const stored: StoredMutation<T> = { ...response, boardId, operation };
+      await tx.$executeRaw`
+        UPDATE "ProcessedMutation" SET "response" = ${JSON.stringify(stored)}::jsonb
+        WHERE "clientMutationId" = ${clientMutationId}::uuid`;
     }
     return response;
   }
@@ -210,17 +257,28 @@ export class BoardTxService {
     }
   }
 
-  /** The stored response of a processed mutation; 409 when it belongs to another user. */
+  /**
+   * The stored response of a processed mutation, or null when the id is unused. 409 CONFLICT when
+   * it was recorded for another user, another board (`boardId` null skips that check: a create)
+   * or another operation.
+   */
   private async replay<T>(
     clientMutationId: string,
-    actorId: string | null,
+    key: ReplayKey,
   ): Promise<BoardTxResult<T> | null> {
     const row = await this.prisma.client.processedMutation.findUnique({
       where: { clientMutationId },
       select: { userId: true, response: true },
     });
     if (!row) return null;
-    if (row.userId !== actorId) throw new DomainError(ErrorCode.CONFLICT, 409);
-    return row.response as unknown as BoardTxResult<T>;
+    const stored = row.response as unknown as StoredMutation<T>;
+    if (
+      row.userId !== key.actorId ||
+      stored.operation !== key.operation ||
+      (key.boardId !== null && stored.boardId !== key.boardId)
+    ) {
+      throw new DomainError(ErrorCode.CONFLICT, 409);
+    }
+    return { result: stored.result, boardVersion: stored.boardVersion, status: stored.status };
   }
 }

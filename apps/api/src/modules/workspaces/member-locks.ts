@@ -16,8 +16,9 @@ import type { Prisma } from '../../generated/prisma/client';
  *
  *   Workspace → Invitation → User → WorkspaceMember → Board → Column / Card rows
  *
- * Board mutations (`BoardTxService` in `modules/boards/board-tx.service.ts`) lock their Board row
- * `FOR UPDATE` first, before `fn` touches any Column, Card or other board-owned row, so the
+ * Board mutations (`BoardTxService` in `modules/boards/board-tx.service.ts`) first claim their
+ * clientMutationId (a ProcessedMutation insert, which only a duplicate of the same id waits on),
+ * then lock their Board row `FOR UPDATE`, before `fn` touches any Column, Card or other board-owned row, so the
  * mutations of one board run one at a time; creating a board inserts the row (its FK takes the
  * Workspace `FOR KEY SHARE`, Workspace before Board). A workspace or board delete reaches the
  * board-owned rows only through the cascade, after the Board row. A board mutation takes no

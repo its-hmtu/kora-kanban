@@ -20,6 +20,7 @@ describe('BoardTxService', () => {
   beforeEach(resetDb);
   afterAll(closeHarness);
 
+  const OP = { operation: 'test.op' };
   const note = (type = 'board.noted', data: Prisma.InputJsonObject = {}) => ({ type, data });
 
   async function boardRow(id: string) {
@@ -43,14 +44,20 @@ describe('BoardTxService', () => {
     const board = await createBoard();
     const cmid = randomUUID();
 
-    const first = await tx.run(board.id, actor.id, cmid, async () => ({
-      result: { ok: 1 },
-      activity: [note('board.noted', { n: 1 })],
-      events: [
-        { type: 'board.updated', payload: { name: 'x' } },
-        { type: 'label.changed', payload: { id: 'l' } },
-      ],
-    }));
+    const first = await tx.run(
+      board.id,
+      actor.id,
+      cmid,
+      async () => ({
+        result: { ok: 1 },
+        activity: [note('board.noted', { n: 1 })],
+        events: [
+          { type: 'board.updated', payload: { name: 'x' } },
+          { type: 'label.changed', payload: { id: 'l' } },
+        ],
+      }),
+      OP,
+    );
     expect(first).toEqual({ result: { ok: 1 }, boardVersion: '1', status: 200 });
 
     const second = await tx.run(board.id, actor.id, null, async () => ({
@@ -93,19 +100,25 @@ describe('BoardTxService', () => {
     const actor = await createUser();
     const board = await createBoard();
     await expect(
-      tx.run(board.id, actor.id, randomUUID(), async (t) => {
-        await t.column.create({
-          data: {
-            boardId: board.id,
-            name: 'Doomed',
-            position: 'a0',
-            category: 'TODO',
-            createdById: actor.id,
-            updatedById: actor.id,
-          },
-        });
-        throw new Error('boom');
-      }),
+      tx.run(
+        board.id,
+        actor.id,
+        randomUUID(),
+        async (t) => {
+          await t.column.create({
+            data: {
+              boardId: board.id,
+              name: 'Doomed',
+              position: 'a0',
+              category: 'TODO',
+              createdById: actor.id,
+              updatedById: actor.id,
+            },
+          });
+          throw new Error('boom');
+        },
+        OP,
+      ),
     ).rejects.toThrow('boom');
     const prisma = await getPrisma();
     expect(await prisma.client.column.count()).toBe(0);
@@ -151,9 +164,12 @@ describe('BoardTxService', () => {
         events: [],
       };
     };
-    const first = await tx.run(board.id, actor.id, cmid, fn, { status: 201 });
+    const first = await tx.run(board.id, actor.id, cmid, fn, { status: 201, operation: 'test.op' });
     expect(first.status).toBe(201);
-    const replay = await tx.run(board.id, actor.id, cmid, fn, { status: 201 });
+    const replay = await tx.run(board.id, actor.id, cmid, fn, {
+      status: 201,
+      operation: 'test.op',
+    });
     expect(calls).toBe(1);
     expect(replay).toEqual({
       result: { at: '2026-01-02T03:04:05.000Z', calls: 1 },
@@ -169,17 +185,25 @@ describe('BoardTxService', () => {
     const other = await createUser();
     const board = await createBoard();
     const cmid = randomUUID();
-    await tx.run(board.id, actor.id, cmid, async () => ({
-      result: 1,
-      activity: [note()],
-      events: [],
-    }));
+    await tx.run(
+      board.id,
+      actor.id,
+      cmid,
+      async () => ({ result: 1, activity: [note()], events: [] }),
+      OP,
+    );
     let ran = false;
     const err = await tx
-      .run(board.id, other.id, cmid, async () => {
-        ran = true;
-        return { result: 2, activity: [note()], events: [] };
-      })
+      .run(
+        board.id,
+        other.id,
+        cmid,
+        async () => {
+          ran = true;
+          return { result: 2, activity: [note()], events: [] };
+        },
+        OP,
+      )
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DomainError);
     expect(err).toMatchObject({ code: ErrorCode.CONFLICT, status: 409 });
@@ -197,8 +221,8 @@ describe('BoardTxService', () => {
       return { result: { calls }, activity: [note()], events: [] };
     };
     const [a, b] = await Promise.all([
-      tx.run(board.id, actor.id, cmid, fn),
-      tx.run(board.id, actor.id, cmid, fn),
+      tx.run(board.id, actor.id, cmid, fn, OP),
+      tx.run(board.id, actor.id, cmid, fn, OP),
     ]);
     expect(a).toEqual(b);
     expect((await boardRow(board.id)).version).toBe(1n);
@@ -316,7 +340,103 @@ describe('BoardTxService', () => {
     expect(ran).toBe(true);
   });
 
+  it('a concurrent duplicate replays the original even when fn would fail on the new state', async () => {
+    const actor = await createUser();
+    const board = await createBoard();
+    const card = await createCard((await createColumn(board.id)).id);
+    const cmid = randomUUID();
+    const del = () =>
+      tx.run(
+        board.id,
+        actor.id,
+        cmid,
+        async (t) => {
+          await t.card.delete({ where: { id: card.id } });
+          return {
+            result: { deleted: card.id },
+            activity: [note('card.deleted')],
+            events: [{ type: 'card.deleted' as const, payload: { cardId: card.id } }],
+          };
+        },
+        { operation: 'cards.delete', status: 204 },
+      );
+    const [a, b] = await Promise.all([del(), del()]);
+    expect(a).toEqual({ result: { deleted: card.id }, boardVersion: '1', status: 204 });
+    expect(b).toEqual(a);
+    expect((await boardRow(board.id)).version).toBe(1n);
+  });
+
+  it('answers 409 when a clientMutationId is replayed against another board or operation', async () => {
+    const actor = await createUser();
+    const board = await createBoard();
+    const other = await createBoard();
+    const cmid = randomUUID();
+    const fn = async () => ({ result: 1, activity: [note()], events: [] });
+    await tx.run(board.id, actor.id, cmid, fn, OP);
+    for (const call of [
+      () => tx.run(other.id, actor.id, cmid, fn, OP),
+      () => tx.run(board.id, actor.id, cmid, fn, { operation: 'other.op' }),
+    ]) {
+      const err = await call().catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: ErrorCode.CONFLICT, status: 409 });
+    }
+    expect(await tx.run(board.id, actor.id, cmid, fn, OP)).toEqual({
+      result: 1,
+      boardVersion: '1',
+      status: 200,
+    });
+    expect((await boardRow(other.id)).version).toBe(0n);
+  });
+
+  it('requires an operation name with a clientMutationId', async () => {
+    const actor = await createUser();
+    const board = await createBoard();
+    await expect(
+      tx.run(board.id, actor.id, randomUUID(), async () => ({
+        result: 1,
+        activity: [note()],
+        events: [],
+      })),
+    ).rejects.toThrow(/operation/);
+  });
+
   describe('create', () => {
+    it('a concurrent duplicate create inserts one board and both answer the same', async () => {
+      const actor = await createUser();
+      const { workspaceId } = await createBoard({ createdById: actor.id });
+      const cmid = randomUUID();
+      let calls = 0;
+      const create = () =>
+        tx.create(
+          actor.id,
+          cmid,
+          async (t) => {
+            if (++calls > 1) throw new Error('fn ran twice');
+            const board = await t.board.create({
+              data: {
+                workspaceId,
+                name: 'Twin',
+                visibility: 'PRIVATE',
+                createdById: actor.id,
+                updatedById: actor.id,
+              },
+            });
+            return {
+              boardId: board.id,
+              result: { id: board.id },
+              activity: [note('board.created')],
+              events: [],
+            };
+          },
+          { status: 201, operation: 'boards.create' },
+        );
+      const [a, b] = await Promise.all([create(), create()]);
+      expect(b).toEqual(a);
+      expect(calls).toBe(1);
+      const prisma = await getPrisma();
+      expect(await prisma.client.board.count({ where: { name: 'Twin' } })).toBe(1);
+    });
+
     it('inserts the board in the same transaction and lands on version 1', async () => {
       const actor = await createUser();
       const { workspaceId } = await createBoard({ createdById: actor.id });
@@ -341,7 +461,7 @@ describe('BoardTxService', () => {
             events: [],
           };
         },
-        { status: 201 },
+        { status: 201, operation: 'boards.create' },
       );
       expect(res.boardVersion).toBe('1');
       expect(res.status).toBe(201);
@@ -357,7 +477,7 @@ describe('BoardTxService', () => {
         async () => {
           throw new Error('must not run');
         },
-        { status: 201 },
+        { status: 201, operation: 'boards.create' },
       );
       expect(replay).toEqual(res);
     });
