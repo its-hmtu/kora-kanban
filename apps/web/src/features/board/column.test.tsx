@@ -43,6 +43,7 @@ function Harness({ cards, role }: { cards: CardSummary[]; role: 'ADMIN' | 'MEMBE
           dragType={null}
           activeCardId={null}
           onOpenCard={() => {}}
+          onMoveCard={() => {}}
         />
       </SortableContext>
     </DndContext>

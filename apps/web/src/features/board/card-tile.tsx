@@ -47,13 +47,21 @@ interface CardTileProps {
   /** Not a drop target (a column is being dragged). */
   dropDisabled?: boolean;
   onOpen: (cardId: string) => void;
+  /** Opens the card's actions menu (context-menu key, Shift+F10 or right click). */
+  onMenu?: () => void;
 }
 
 /**
  * A sortable card. It is focusable, opens on Enter or click, and starts a keyboard drag on Space
  * (see `useBoardSensors`); a pointer drag starts after a short movement, so a click still opens.
  */
-export function CardTile({ card, disabled = false, dropDisabled = false, onOpen }: CardTileProps) {
+export function CardTile({
+  card,
+  disabled = false,
+  dropDisabled = false,
+  onOpen,
+  onMenu,
+}: CardTileProps) {
   const data: DragData = { type: 'card', columnId: card.columnId ?? '' };
   const { attributes, listeners, setNodeRef, transform, transition, isDragging, active } =
     useSortable({ id: card.id, data, disabled: { draggable: disabled, droppable: dropDisabled } });
@@ -74,8 +82,25 @@ export function CardTile({ card, disabled = false, dropDisabled = false, onOpen 
           onOpen(card.id);
           return;
         }
+        if (
+          onMenu &&
+          !active &&
+          (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+        ) {
+          event.preventDefault();
+          onMenu();
+          return;
+        }
         listeners?.onKeyDown?.(event);
       }}
+      onContextMenu={
+        onMenu
+          ? (event) => {
+              event.preventDefault();
+              onMenu();
+            }
+          : undefined
+      }
       onClick={() => onOpen(card.id)}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(

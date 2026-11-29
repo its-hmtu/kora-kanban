@@ -87,6 +87,10 @@
     "dialog": {
       "description": "Card details arrive in a later release.",
       "close": "Close"
+    },
+    "menu": {
+      "trigger": "Actions for card {{title}}",
+      "moveTo": "Move to..."
     }
   },
   "errors": {
@@ -110,6 +114,104 @@
       "dropped": "Column {{name}} was dropped at position {{position}} of {{count}}.",
       "droppedNone": "Column {{name}} was returned to its place.",
       "cancelled": "Moving column {{name}} was cancelled."
+    }
+  },
+  "moveTo": {
+    "title": "Move card",
+    "titleFor": "Move card {{title}}",
+    "description": "Choose a column and where in it the card goes.",
+    "column": "Column",
+    "position": "Position",
+    "top": "Top of column",
+    "bottom": "Bottom of column",
+    "after": "After #{{number}} {{title}}",
+    "submit": "Move",
+    "cancel": "Cancel"
+  },
+  "roles": {
+    "ADMIN": "Admin",
+    "MEMBER": "Member",
+    "VIEWER": "Viewer"
+  },
+  "header": {
+    "archive": "Archived items",
+    "settings": "Board settings"
+  },
+  "settings": {
+    "title": "Board settings",
+    "description": "Settings for {{name}}.",
+    "general": "General",
+    "name": "Board name",
+    "visibility": "Visibility",
+    "visibilityHint": {
+      "PRIVATE": "Only people added to the board, and workspace owners and admins, can see it.",
+      "WORKSPACE": "Everyone in the workspace can see it."
+    },
+    "save": "Save",
+    "saving": "Saving...",
+    "saved": "Board saved.",
+    "cancel": "Cancel",
+    "errors": {
+      "nameRequired": "Enter a board name.",
+      "nameTooLong": "Board names can be at most {{max}} characters."
+    },
+    "members": {
+      "title": "Members",
+      "you": "(you)",
+      "implicit": "Workspace admin",
+      "roleFor": "Role for {{name}}",
+      "remove": "Remove {{name}} from the board",
+      "removeButton": "Remove",
+      "add": "Add a workspace member",
+      "choose": "Choose a member",
+      "role": "Role",
+      "addButton": "Add",
+      "errors": {
+        "notMember": "That person is not a member of this workspace.",
+        "aboveCeiling": "Their workspace role does not allow that board role."
+      }
+    },
+    "danger": "Archive and delete",
+    "archive": {
+      "button": "Archive board",
+      "title": "Archive board {{name}}?",
+      "description": "The board becomes read-only. You can restore it later.",
+      "confirm": "Archive"
+    },
+    "restore": {
+      "button": "Restore board"
+    },
+    "delete": {
+      "button": "Delete board",
+      "title": "Delete board {{name}}?",
+      "description": "This permanently deletes the board with its columns and cards. It cannot be undone.",
+      "confirmLabel": "Type the board name to confirm",
+      "mismatch": "The name does not match.",
+      "confirm": "Delete board",
+      "working": "Deleting..."
+    }
+  },
+  "archive": {
+    "title": "Archived items",
+    "description": "Archived columns and cards. Restore them to put them back on the board.",
+    "loading": "Loading archive...",
+    "loadFailed": "The archive could not be loaded.",
+    "empty": "Nothing is archived.",
+    "none": "None.",
+    "columns": "Columns",
+    "cards": "Cards",
+    "archivedOn": "Archived {{date, datetime}}",
+    "restore": "Restore",
+    "restoreColumn": "Restore column {{name}}",
+    "restoreCard": "Restore card {{title}}",
+    "restoreWithColumn": "Restore its column to bring it back.",
+    "delete": "Delete",
+    "deleteCard": "Delete card {{title}} permanently",
+    "deleteConfirm": {
+      "title": "Delete card {{title}} permanently?",
+      "description": "The card and its details are removed for good. This cannot be undone.",
+      "confirm": "Delete permanently",
+      "cancel": "Cancel"
     }
   }
 }

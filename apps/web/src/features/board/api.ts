@@ -1,7 +1,10 @@
 import {
   positionBetween,
   type ArchivedColumnDto,
+  type BoardArchiveItems,
   type BoardDto,
+  type BoardMemberDto,
+  type BoardMemberInput,
   type BoardSnapshot,
   type CardDetail,
   type CardSummary,
@@ -26,6 +29,7 @@ const INLINE = { inlineErrors: true } as const;
 
 export const boardsKey = (wid: string) => ['workspace', wid, 'boards'] as const;
 export const boardKey = (bid: string) => ['board', bid] as const;
+export const archiveItemsKey = (bid: string) => ['board', bid, 'archive-items'] as const;
 
 /** Every workspace's board list (a board's workspace is not known to every mutation). */
 const refreshBoardLists = (queryClient: QueryClient) =>
@@ -125,6 +129,16 @@ export function useBoard(bid: string) {
   });
 }
 
+export function useArchiveItems(bid: string, enabled = true) {
+  return useQuery({
+    queryKey: archiveItemsKey(bid),
+    queryFn: () => apiFetch<BoardArchiveItems>(`/boards/${bid}/archive-items`),
+    enabled,
+    // Archiving elsewhere changes it: always show what the server has when the sheet opens.
+    staleTime: 0,
+  });
+}
+
 export function useCreateBoard(wid: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -143,7 +157,14 @@ function useBoardMutation<TVars, TResponse extends { boardVersion: string }>(
   bid: string,
   request: (vars: TVars, clientMutationId: string) => Promise<TResponse>,
   patch: (snapshot: BoardSnapshot, response: TResponse, vars: TVars) => BoardSnapshot,
-  options: { refreshLists?: boolean; inline?: boolean } = {},
+  options: {
+    refreshLists?: boolean;
+    inline?: boolean;
+    /** Refetch the snapshot too: the change has effects the response does not carry. */
+    refetch?: boolean;
+    /** The change adds to or removes from the archive. */
+    archive?: boolean;
+  } = {},
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -151,6 +172,9 @@ function useBoardMutation<TVars, TResponse extends { boardVersion: string }>(
     mutationFn: (vars: TVars) => request(vars, newMutationId()),
     onSuccess: (response, vars) => {
       patchSnapshot(queryClient, bid, response.boardVersion, (s) => patch(s, response, vars));
+      if (options.refetch)
+        void queryClient.invalidateQueries({ queryKey: boardKey(bid), exact: true });
+      if (options.archive) void queryClient.invalidateQueries({ queryKey: archiveItemsKey(bid) });
       if (options.refreshLists) return refreshBoardLists(queryClient);
     },
   });
@@ -183,18 +207,70 @@ export function useArchiveBoard(bid: string) {
   );
 }
 
-/** A replayed delete answers 404, which the board's absence makes a success for the caller too. */
-export function useDeleteBoard(bid: string) {
+export function useRestoreBoard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (_: void, clientMutationId) =>
+      apiFetch<WithBoardVersion<BoardDto>>(`/boards/${bid}/restore`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s, response) => ({ ...s, board: toBoard(response) }),
+    { refreshLists: true },
+  );
+}
+
+/** Lets the board page tell "being deleted from here" apart from "gone" (the not-found view). */
+export const deleteBoardMutationKey = (bid: string) => ['board', bid, 'delete'] as const;
+
+/**
+ * A replayed delete answers 404, which the board's absence makes a success for the caller too.
+ * `onDeleted` runs while the mutation is still pending, so the board page (which keeps showing
+ * the deleted board until the mutation settles, even if something refetches it meanwhile) never
+ * flashes a not-found view. The cached board goes once the page has been left.
+ */
+export function useDeleteBoard(bid: string, onDeleted?: () => unknown) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: deleteBoardMutationKey(bid),
     meta: INLINE,
     mutationFn: (input: DeleteBoardInput) =>
       apiFetch<void>(`/boards/${bid}`, { method: 'DELETE', body: input }),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await refreshBoardLists(queryClient);
+      await onDeleted?.();
       queryClient.removeQueries({ queryKey: boardKey(bid) });
-      return refreshBoardLists(queryClient);
     },
   });
+}
+
+/** Adds a workspace member to the board or changes their role. */
+export function useSetBoardMember(bid: string) {
+  return useBoardMutation(
+    bid,
+    ({ userId, ...input }: BoardMemberInput & { userId: string }, clientMutationId) =>
+      apiFetch<WithBoardVersion<BoardMemberDto>>(`/boards/${bid}/members/${userId}`, {
+        method: 'PUT',
+        body: input,
+        clientMutationId,
+      }),
+    (s) => s,
+    // The member list (and the caller's own role, if they changed it) comes from the server.
+    { refetch: true },
+  );
+}
+
+export function useRemoveBoardMember(bid: string) {
+  return useBoardMutation(
+    bid,
+    (userId: string, clientMutationId) =>
+      apiFetch<{ boardVersion: string }>(`/boards/${bid}/members/${userId}`, {
+        method: 'DELETE',
+        clientMutationId,
+      }),
+    (s) => s,
+    { refetch: true },
+  );
 }
 
 export function useCreateColumn(bid: string) {
@@ -237,6 +313,34 @@ export function useArchiveColumn(bid: string) {
       columns: s.columns.filter((c) => c.id !== response.id),
       cards: s.cards.filter((c) => c.columnId !== response.id),
     }),
+    { archive: true },
+  );
+}
+
+/** Brings the column back with the cards archived with it. */
+export function useRestoreColumn(bid: string) {
+  return useBoardMutation(
+    bid,
+    (columnId: string, clientMutationId) =>
+      apiFetch<WithBoardVersion<ColumnDto>>(`/columns/${columnId}/restore`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s) => s,
+    { refetch: true, archive: true },
+  );
+}
+
+export function useRestoreCard(bid: string) {
+  return useBoardMutation(
+    bid,
+    (cardId: string, clientMutationId) =>
+      apiFetch<WithBoardVersion<CardDetail>>(`/cards/${cardId}/restore`, {
+        method: 'POST',
+        clientMutationId,
+      }),
+    (s) => s,
+    { refetch: true, archive: true },
   );
 }
 
@@ -281,6 +385,7 @@ export function useArchiveCard(bid: string) {
         clientMutationId,
       }),
     (s, response) => ({ ...s, cards: s.cards.filter((c) => c.id !== response.id) }),
+    { archive: true },
   );
 }
 
@@ -293,6 +398,7 @@ export function useDeleteCard(bid: string) {
         clientMutationId,
       }),
     (s, _response, cardId) => ({ ...s, cards: s.cards.filter((c) => c.id !== cardId) }),
+    { archive: true },
   );
 }
 

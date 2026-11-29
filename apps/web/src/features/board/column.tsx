@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import type { BoardAbilities } from './abilities';
 import { useArchiveColumn, useCreateCard, useUpdateColumn } from './api';
 import type { DragData } from './board-dnd';
+import { CardMenu } from './card-menu';
 import { CardTile } from './card-tile';
 import { ColumnMenu } from './column-menu';
 import { boardFailure } from './errors';
@@ -45,6 +46,8 @@ export interface ColumnProps {
   dragType: 'card' | 'column' | null;
   activeCardId: string | null;
   onOpenCard: (cardId: string) => void;
+  /** Opens the "Move to..." dialog for a card. */
+  onMoveCard: (cardId: string) => void;
 }
 
 /**
@@ -60,6 +63,7 @@ export function Column({
   dragType,
   activeCardId,
   onOpenCard,
+  onMoveCard,
 }: ColumnProps) {
   const { t } = useTranslation('board');
   const headingId = useId();
@@ -191,6 +195,7 @@ export function Column({
         dragType={dragType}
         activeCardId={activeCardId}
         onOpenCard={onOpenCard}
+        onMoveCard={onMoveCard}
       />
       {abilities.writeCards ? <CardComposer boardId={boardId} columnId={column.id} /> : null}
     </section>
@@ -257,7 +262,7 @@ function RenameInput({ name, pending, onSave, onCancel, onInvalid }: RenameInput
 
 type CardListProps = Pick<
   ColumnProps,
-  'column' | 'cards' | 'abilities' | 'dragType' | 'activeCardId' | 'onOpenCard'
+  'column' | 'cards' | 'abilities' | 'dragType' | 'activeCardId' | 'onOpenCard' | 'onMoveCard'
 >;
 
 /**
@@ -266,7 +271,15 @@ type CardListProps = Pick<
  * stays in the SortableContext, but only mounted ones are drop targets: a drop lands next to a
  * visible card, or at the end via the list itself.
  */
-function CardList({ column, cards, abilities, dragType, activeCardId, onOpenCard }: CardListProps) {
+function CardList({
+  column,
+  cards,
+  abilities,
+  dragType,
+  activeCardId,
+  onOpenCard,
+  onMoveCard,
+}: CardListProps) {
   const { t } = useTranslation('board');
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const body: DragData = { type: 'column-body', columnId: column.id };
@@ -319,14 +332,15 @@ function CardList({ column, cards, abilities, dragType, activeCardId, onOpenCard
                 role="listitem"
                 data-index={row.index}
                 ref={virtualizer.measureElement}
-                className="absolute inset-x-0 top-0"
+                className="group absolute inset-x-0 top-0"
                 style={{ transform: `translateY(${row.start}px)` }}
               >
-                <CardTile
+                <CardRow
                   card={card}
-                  disabled={!abilities.writeCards}
-                  dropDisabled={dragType === 'column'}
-                  onOpen={onOpenCard}
+                  abilities={abilities}
+                  dragType={dragType}
+                  onOpenCard={onOpenCard}
+                  onMoveCard={onMoveCard}
                 />
               </div>
             );
@@ -334,6 +348,33 @@ function CardList({ column, cards, abilities, dragType, activeCardId, onOpenCard
         </div>
       </SortableContext>
     </div>
+  );
+}
+
+/** A card tile with its actions menu (Move to...) for those who can move cards. */
+function CardRow({
+  card,
+  abilities,
+  dragType,
+  onOpenCard,
+  onMoveCard,
+}: Pick<ColumnProps, 'abilities' | 'dragType' | 'onOpenCard' | 'onMoveCard'> & {
+  card: CardSummary;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <>
+      <CardTile
+        card={card}
+        disabled={!abilities.writeCards}
+        dropDisabled={dragType === 'column'}
+        onOpen={onOpenCard}
+        onMenu={abilities.writeCards ? () => setMenuOpen(true) : undefined}
+      />
+      {abilities.writeCards ? (
+        <CardMenu card={card} open={menuOpen} onOpenChange={setMenuOpen} onMoveTo={onMoveCard} />
+      ) : null}
+    </>
   );
 }
 

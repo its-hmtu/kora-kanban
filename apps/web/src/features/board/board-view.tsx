@@ -1,7 +1,8 @@
 import type { BoardSnapshot, CardSummary, ColumnDto } from '@kora/shared';
 import { DndContext, DragOverlay, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext } from '@dnd-kit/sortable';
-import { useMemo, useState } from 'react';
+import { useIsMutating } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/api-client';
 import { boardAbilities } from './abilities';
-import { useBoard, useMoveCard, useUpdateColumn } from './api';
+import { deleteBoardMutationKey, useBoard, useMoveCard, useUpdateColumn } from './api';
 import {
   boardAnnouncements,
   boardCollisionDetection,
@@ -28,8 +29,10 @@ import {
   type CardLists,
   type DragData,
 } from './board-dnd';
+import { BoardHeader } from './board-header';
 import { CardFace, cardTileClass } from './card-tile';
 import { Column } from './column';
+import { MoveToDialog } from './move-to-dialog';
 
 /** A board the caller cannot see answers 404 (403 is treated the same). */
 const isNotFound = (error: unknown) =>
@@ -39,6 +42,12 @@ const isNotFound = (error: unknown) =>
 export function BoardView({ boardId }: { boardId: string }) {
   const { t } = useTranslation('board');
   const board = useBoard(boardId);
+  // While a delete is settling, the board is already gone from the cache but its page is still on
+  // screen until the navigation lands: keep showing it instead of loading / not-found views.
+  const last = useRef(board.data);
+  if (board.data) last.current = board.data;
+  const deleting = useIsMutating({ mutationKey: deleteBoardMutationKey(boardId) }) > 0;
+  if (deleting && last.current) return <Board boardId={boardId} snapshot={last.current} />;
   if (board.isPending) {
     return <p className="text-muted-foreground text-sm">{t('view.loading')}</p>;
   }
@@ -110,6 +119,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
   const [active, setActive] = useState<ActiveDrag | null>(null);
   const [columnOrder, setColumnOrder] = useState<string[] | null>(null);
   const [openCardId, setOpenCardId] = useState<string | null>(null);
+  const [movingCardId, setMovingCardId] = useState<string | null>(null);
 
   const archived = snapshot.board.archivedAt !== null;
   const abilities = boardAbilities(snapshot.myRole, archived);
@@ -171,10 +181,11 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
   const activeColumn =
     active?.type === 'column' ? snapshot.columns.find((c) => c.id === active.id) : undefined;
   const openCard = openCardId ? snapshot.cards.find((c) => c.id === openCardId) : undefined;
+  const movingCard = movingCardId ? snapshot.cards.find((c) => c.id === movingCardId) : undefined;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight">{snapshot.board.name}</h1>
+      <BoardHeader snapshot={snapshot} abilities={abilities} />
       {archived ? (
         <p data-testid="board-archived" className="text-muted-foreground text-sm">
           {t('view.archived')}
@@ -208,6 +219,7 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
                 dragType={active?.type ?? null}
                 activeCardId={active?.type === 'card' ? active.id : null}
                 onOpenCard={setOpenCardId}
+                onMoveCard={setMovingCardId}
               />
             ))}
           </SortableContext>
@@ -230,6 +242,13 @@ function Board({ boardId, snapshot }: { boardId: string; snapshot: BoardSnapshot
           ) : null}
         </DragOverlay>
       </DndContext>
+      <MoveToDialog
+        boardId={boardId}
+        card={movingCard ?? null}
+        columns={columns}
+        cardsByColumn={cardsByColumn}
+        onClose={() => setMovingCardId(null)}
+      />
       <CardDialog card={openCard} onClose={() => setOpenCardId(null)} />
     </div>
   );
