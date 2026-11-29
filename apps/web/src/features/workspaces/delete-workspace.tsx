@@ -22,7 +22,7 @@ import { isConfirmMismatch, workspaceFailure } from './form-errors';
 export function DeleteWorkspace({ workspace }: { workspace: WorkspaceSummary }) {
   const { t } = useTranslation('workspace');
   const navigate = useNavigate();
-  const del = useDeleteWorkspace(workspace.id);
+  const del = useDeleteWorkspace(workspace.id, () => navigate({ to: '/' }));
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +31,6 @@ export function DeleteWorkspace({ workspace }: { workspace: WorkspaceSummary }) 
     setError(null);
     try {
       await del.mutateAsync({ confirm: typed });
-      await navigate({ to: '/' });
     } catch (err) {
       setError(isConfirmMismatch(err) ? t('settings.delete.mismatch') : workspaceFailure(err, t));
     }

@@ -72,22 +72,29 @@ export function useRenameWorkspace(wid: string) {
   });
 }
 
+/** Lets the slug layout tell "being deleted from here" apart from "not a member". */
+export const deleteWorkspaceMutationKey = ['workspace', 'delete'] as const;
+
 /**
- * The profile is updated in place (not refetched) so the caller can navigate away at once; the
- * workspace's cached data is dropped rather than refetched, which would 404.
+ * The profile is updated in place (not refetched), so a following navigation to `/` sees the
+ * remaining workspaces; the workspace's cached data is dropped rather than refetched, which would
+ * 404. `onDeleted` runs while the mutation is still pending, so the layout (which keeps showing
+ * the deleted workspace until the mutation settles) never flashes a not-found view.
  */
-export function useDeleteWorkspace(wid: string) {
+export function useDeleteWorkspace(wid: string, onDeleted?: () => unknown) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: deleteWorkspaceMutationKey,
     meta: INLINE,
     mutationFn: (input: DeleteWorkspaceInput) =>
       apiFetch<void>(`/workspaces/${wid}`, { method: 'DELETE', body: input }),
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.removeQueries({ queryKey: workspaceKey(wid) });
       queryClient.setQueryData<Me>(meQueryKey, (me) =>
         me ? { ...me, workspaces: me.workspaces.filter((w) => w.id !== wid) } : me,
       );
       queryClient.removeQueries({ queryKey: workspacesKey });
+      await onDeleted?.();
     },
   });
 }

@@ -98,8 +98,9 @@ describe('_app route guard', () => {
     const defaults = queryClient.getDefaultOptions();
     queryClient.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
     onTestFinished(() => queryClient.setDefaultOptions(defaults));
-    // The router logs the unhandled error; keep the test output pristine.
+    // The router logs the unhandled error (warn) and React logs the boundary catch (error).
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     stubMe(500);
     const router = renderAt('/');
     // Positive signal first: the router's default error component has rendered.

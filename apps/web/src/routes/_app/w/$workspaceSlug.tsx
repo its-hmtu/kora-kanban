@@ -1,5 +1,8 @@
+import { useIsMutating } from '@tanstack/react-query';
 import { createFileRoute, Outlet } from '@tanstack/react-router';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { deleteWorkspaceMutationKey } from '@/features/workspaces/api';
 import { useMyWorkspaces, WorkspaceProvider } from '@/features/workspaces/workspace-context';
 
 // Resolves the slug against my memberships (GET /me): an unknown slug, or one I cannot see,
@@ -12,7 +15,13 @@ function WorkspaceLayout() {
   const { t } = useTranslation('workspace');
   const { workspaceSlug } = Route.useParams();
   const { me } = Route.useRouteContext();
-  const workspace = useMyWorkspaces(me).find((w) => w.slug === workspaceSlug);
+  const found = useMyWorkspaces(me).find((w) => w.slug === workspaceSlug);
+  // While a delete is settling the workspace is already gone from the profile but the page is
+  // still on screen until the navigation lands: keep showing it instead of "not found".
+  const last = useRef(found);
+  if (found) last.current = found;
+  const deleting = useIsMutating({ mutationKey: deleteWorkspaceMutationKey }) > 0;
+  const workspace = found ?? (deleting ? last.current : undefined);
   if (!workspace) {
     return (
       <div data-testid="workspace-not-found" className="space-y-2">

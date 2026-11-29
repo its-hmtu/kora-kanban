@@ -121,6 +121,45 @@ describe('general settings', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/w/globex'));
   });
 
+  it('never renders the not-found view while deleting the current workspace', async () => {
+    const list = [workspace('Acme'), workspace('Globex')];
+    serveWorkspaces(list, (path, init) => {
+      if (path === '/workspaces/id-acme' && init.method === 'DELETE') {
+        list.splice(0, 1);
+        return { status: 204 };
+      }
+      return undefined;
+    });
+    let sawNotFound = false;
+    const observer = new MutationObserver((records) => {
+      for (const node of records.flatMap((r) => [...r.addedNodes])) {
+        const el = node as Element;
+        if (el.matches?.('[data-testid="workspace-not-found"]')) sawNotFound = true;
+        if (el.querySelector?.('[data-testid="workspace-not-found"]')) sawNotFound = true;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const router = renderAt('/w/acme/settings');
+    // Hold the navigation back so the cache update gets a chance to re-render the old page.
+    const navigate = router.navigate.bind(router);
+    router.navigate = (async (options: Parameters<typeof navigate>[0]) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return navigate(options);
+    }) as typeof router.navigate;
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete workspace' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Type the workspace name to confirm'), {
+      target: { value: 'Acme' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/globex'));
+    await screen.findByTestId('workspace-home');
+    observer.disconnect();
+    expect(sawNotFound).toBe(false);
+  });
+
   it('shows a server confirm mismatch inside the dialog', async () => {
     serveWorkspaces([workspace('Acme')], (path, init) =>
       path === '/workspaces/id-acme' && init.method === 'DELETE'
