@@ -10,7 +10,10 @@ import { CurrentSession, CurrentUser } from '../../../common/decorators/current-
 import { Public } from '../../../common/decorators/public.decorator';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { ZodBody } from '../../../common/pipes/zod-validation.pipe';
-import { AuthThrottle } from '../../../infra/throttler/use-throttler.decorator';
+import {
+  AuthThrottle,
+  InviteEmailThrottle,
+} from '../../../infra/throttler/use-throttler.decorator';
 import type { AuthUser, SessionInfo } from '../../auth/auth.types';
 import { InvitationsService } from './invitations.service';
 
@@ -31,7 +34,9 @@ export class InvitationsController {
     return this.invitations.list(wid);
   }
 
+  /** Email invites: 30 per inviter per hour, and the inviter's own email must be verified. */
   @RequirePermission('workspace.members.invite', WORKSPACE)
+  @InviteEmailThrottle()
   @Post('workspaces/:wid/invitations')
   create(
     @Param('wid') wid: string,

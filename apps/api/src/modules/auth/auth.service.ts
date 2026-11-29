@@ -77,7 +77,7 @@ export class AuthService implements OnModuleInit {
     // The account exists now: a failed email must not turn into a 500 for a registered user. The
     // banner's resend recovers.
     try {
-      await this.sendVerifyEmail(user);
+      await this.sendVerifyEmail(user, input.next);
     } catch (error) {
       this.logger.error({ err: error, userId: user.id }, 'Sending the verification email failed');
     }
@@ -148,12 +148,12 @@ export class AuthService implements OnModuleInit {
   }
 
   /** Emails a fresh verification link to a signed-in, still unverified user; no-op otherwise (and within 60 s of the last one). */
-  async resendVerification(user: AuthUser): Promise<void> {
+  async resendVerification(user: AuthUser, next?: string): Promise<void> {
     if (user.emailVerifiedAt) return;
     if (await this.verifications.hasRecentUnused(user.id, 'email_verify', RESEND_COOLDOWN_MS)) {
       return;
     }
-    await this.sendVerifyEmail(user);
+    await this.sendVerifyEmail(user, next);
   }
 
   /**
@@ -204,12 +204,14 @@ export class AuthService implements OnModuleInit {
     await this.sessions.revokeAllForUser(userId);
   }
 
-  private async sendVerifyEmail(user: AuthUser): Promise<void> {
+  /** `next`: a same-origin path (`nextPathSchema`) the verify page continues to. */
+  private async sendVerifyEmail(user: AuthUser, next?: string): Promise<void> {
     const token = await this.verifications.issue(user.id, 'email_verify');
+    const url = this.link('/verify-email', token);
     await this.mail.send({
       to: user.email,
       template: 'verify-email',
-      props: { name: user.name, url: this.link('/verify-email', token) },
+      props: { name: user.name, url: next ? `${url}&next=${encodeURIComponent(next)}` : url },
       locale: resolveLocale(user.locale, undefined),
     });
   }

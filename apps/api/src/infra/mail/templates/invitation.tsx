@@ -26,7 +26,7 @@ export function Invitation({ workspaceName, inviterName, role, url, locale }: In
   const values = { workspaceName, inviterName, role: t.roles[role] };
   const subject = format(t.subject, values);
   return (
-    <EmailLayout locale={locale} preview={subject}>
+    <EmailLayout locale={locale} preview={subject} footer={t.footer}>
       <Heading as="h1">{format(t.heading, values)}</Heading>
       <Text>{format(t.body, values)}</Text>
       <Button

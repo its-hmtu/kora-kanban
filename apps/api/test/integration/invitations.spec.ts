@@ -212,6 +212,49 @@ describe('POST /workspaces/:wid/invitations', () => {
     expect((await preview(second.token)).status).toBe(200);
   });
 
+  it('refuses an email invite from an inviter whose own email is unverified (403 EMAIL_NOT_VERIFIED)', async () => {
+    const { inviter, ws, agent } = await inviterSetup('ADMIN');
+    await prisma.client.user.update({ where: { id: inviter.id }, data: { emailVerifiedAt: null } });
+
+    const res = await agent
+      .post(`${API}/workspaces/${ws.id}/invitations`)
+      .send({ email: 'bob@example.com', role: 'MEMBER' });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+      details: { reason: 'EMAIL_NOT_VERIFIED' },
+    });
+    expect(await prisma.client.invitation.count()).toBe(0);
+    expect(await emailJobs()).toEqual([]);
+
+    // A link invite sends no email, so it needs no verified address.
+    await agent.post(`${API}/workspaces/${ws.id}/invitations`).send({ role: 'MEMBER' }).expect(201);
+  });
+
+  it('allows 30 email invites per inviter per hour, then 429 with Retry-After; links are not counted', async () => {
+    const { ws, agent } = await inviterSetup('ADMIN');
+    for (let i = 0; i < 30; i++) {
+      await invite(agent, ws.id, { email: `guest${i}@example.com`, role: 'VIEWER' });
+    }
+    const res = await agent
+      .post(`${API}/workspaces/${ws.id}/invitations`)
+      .send({ email: 'guest30@example.com', role: 'VIEWER' });
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe(ErrorCode.RATE_LIMITED);
+    const retryAfter = Number(res.headers['retry-after']);
+    expect(retryAfter).toBeGreaterThan(60);
+    expect(retryAfter).toBeLessThanOrEqual(3600);
+    expect(await prisma.client.invitation.count({ where: { email: 'guest30@example.com' } })).toBe(
+      0,
+    );
+
+    // Link invites are not limited, and the cap is per inviter.
+    await agent.post(`${API}/workspaces/${ws.id}/invitations`).send({ role: 'VIEWER' }).expect(201);
+    const other = await createUser();
+    await addMember(ws.id, other.id, 'OWNER');
+    await invite(await agentFor(other), ws.id, { email: 'guest30@example.com', role: 'VIEWER' });
+  });
+
   it('requires the CSRF token and a session', async () => {
     const { ws, agent } = await inviterSetup('OWNER');
     expect(

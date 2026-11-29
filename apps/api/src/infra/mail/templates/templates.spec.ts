@@ -58,6 +58,9 @@ describe('email templates', () => {
     expect(html).toContain('href="https://kora.test/invite/abc"');
     expect(text).toContain('Ada invited you to join the Acme workspace on Kora as an Admin.');
     expect(text).toContain(en.email.invitation.expiry);
+    // The invitee may have no Kora account: not the account-activity footer.
+    expect(text).toContain(en.email.invitation.footer);
+    expect(text).not.toContain(en.email.layout.footer);
     expect(text).toMatchSnapshot();
   });
 

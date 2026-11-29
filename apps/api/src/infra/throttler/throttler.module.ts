@@ -8,6 +8,7 @@ import { KoraThrottlerGuard } from './throttler.guard';
 import { USE_THROTTLER_KEY, type ThrottlerName } from './use-throttler.decorator';
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 const notRequested =
   (name: ThrottlerName): ThrottlerSkipIfFunction =>
@@ -23,6 +24,8 @@ interface TrackedRequest {
   body?: { email?: unknown };
   /** Set by the API-token auth (P4); until then `api-token` falls back to the client IP. */
   apiToken?: { id: string };
+  /** The signed-in user (`SessionAuthGuard` runs before the throttler guard). */
+  user?: { id: string };
 }
 
 /** `auth` bucket: client IP + lowercased body email (IP alone when there is no email). */
@@ -42,9 +45,19 @@ export function apiTokenTracker(req: TrackedRequest): string {
   return req.apiToken?.id ?? req.ip ?? 'unknown';
 }
 
+/** `invite-email` bucket: the signed-in inviter. */
+export function userTracker(req: TrackedRequest): string {
+  return req.user?.id ?? req.ip ?? 'unknown';
+}
+
+/** `invite-email` counts only invitations that send an email (a body `email`). */
+const notAnEmailInvite: ThrottlerSkipIfFunction = (context: ExecutionContext) =>
+  notRequested('invite-email')(context) ||
+  context.switchToHttp().getRequest<TrackedRequest>().body?.email === undefined;
+
 /**
  * Redis-backed rate limiting. The guard is global but every named throttler is skipped unless the
- * route opts in with `@AuthThrottle()` / `@ApiTokenThrottle()`, so default routes stay unthrottled.
+ * route opts in with `@AuthThrottle()` / `@ApiTokenThrottle()` / `@InviteEmailThrottle()`, so default routes stay unthrottled.
  */
 @Module({
   imports: [
@@ -73,6 +86,13 @@ export function apiTokenTracker(req: TrackedRequest): string {
             limit: 100,
             getTracker: apiTokenTracker,
             skipIf: notRequested('api-token'),
+          },
+          {
+            name: 'invite-email',
+            ttl: HOUR_MS,
+            limit: 30,
+            getTracker: userTracker,
+            skipIf: notAnEmailInvite,
           },
         ],
       }),

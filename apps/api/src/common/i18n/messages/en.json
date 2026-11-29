@@ -43,7 +43,8 @@
       },
       "cta": "Accept invitation",
       "fallback": "If the button does not work, copy this link into your browser:",
-      "expiry": "This invitation expires in 7 days. If you were not expecting it, you can ignore this email."
+      "expiry": "This invitation expires in 7 days. If you were not expecting it, you can ignore this email.",
+      "footer": "You are receiving this email because someone invited this address to a Kora workspace."
     }
   }
 }

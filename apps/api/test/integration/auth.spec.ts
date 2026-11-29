@@ -187,6 +187,22 @@ describe('POST /auth/register', () => {
     expect(tokenFrom(jobs[0], '/verify-email')).toMatch(/^[\w-]{43}$/);
   });
 
+  it('carries a same-origin `next` path into the verify link (an invite to return to)', async () => {
+    await register({ email: 'n@example.com', password: PASSWORD, name: 'N', next: '/invite/abc' });
+    const url = new URL((await emailJobs())[0]!.props.url);
+    expect(url.searchParams.get('next')).toBe('/invite/abc');
+    expect(url.searchParams.get('token')).toMatch(/^[\w-]{43}$/);
+  });
+
+  it('rejects a `next` that is not a same-origin path (422), creating nothing', async () => {
+    for (const next of ['https://evil.example', '//evil.example', '/\\evil.example', 'invite/x']) {
+      const res = await register({ email: 'x@example.com', password: PASSWORD, name: 'X', next });
+      expect(res.status).toBe(422);
+      expect(res.body.error.details.fieldErrors).toHaveProperty('next');
+    }
+    expect(await prisma.client.user.count()).toBe(0);
+  });
+
   it('rejects a duplicate email (case-insensitively) with 422 EMAIL_TAKEN', async () => {
     await createUser({ email: 'grace@example.com' });
     const res = await register({ email: 'GRACE@example.com', password: PASSWORD, name: 'G' });
@@ -269,6 +285,19 @@ describe('POST /auth/verify-email/resend', () => {
     expect(jobs[0]).toMatchObject({ to: 'r@example.com', template: 'verify-email' });
     const token = tokenFrom(jobs[0], '/verify-email');
     await (await anonAgent()).post(`${API}/auth/verify-email`).send({ token }).expect(204);
+  });
+
+  it('carries a same-origin `next` path into the verify link; rejects any other `next` (422)', async () => {
+    const user = await createUser({ emailVerifiedAt: null });
+    const agent = await agentFor(user);
+    const bad = await agent
+      .post(`${API}/auth/verify-email/resend`)
+      .send({ next: '//evil.example' });
+    expect(bad.status).toBe(422);
+    await agent.post(`${API}/auth/verify-email/resend`).send({ next: '/invite/tok' }).expect(204);
+    const jobs = await emailJobs();
+    expect(jobs).toHaveLength(1);
+    expect(new URL(jobs[0]!.props.url).searchParams.get('next')).toBe('/invite/tok');
   });
 
   it('sends one email per 60 s: a resend inside the cooldown is a 204 no-op', async () => {

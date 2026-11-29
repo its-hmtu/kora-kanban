@@ -3,11 +3,13 @@ import {
   forgotSchema,
   loginSchema,
   registerSchema,
+  resendVerificationSchema,
   resetSchema,
   verifyEmailSchema,
   type ForgotInput,
   type LoginInput,
   type RegisterInput,
+  type ResendVerificationInput,
   type ResetInput,
   type VerifyEmailInput,
 } from '@kora/shared';
@@ -46,8 +48,11 @@ export class AuthController {
   @AuthThrottle()
   @Post('verify-email/resend')
   @HttpCode(204)
-  async resendVerification(@CurrentUser() user: AuthUser): Promise<void> {
-    await this.auth.resendVerification(user);
+  async resendVerification(
+    @CurrentUser() user: AuthUser,
+    @ZodBody(resendVerificationSchema) body: ResendVerificationInput,
+  ): Promise<void> {
+    await this.auth.resendVerification(user, body.next);
   }
 
   @Public()

@@ -1,6 +1,6 @@
 import { applyDecorators, SetMetadata } from '@nestjs/common';
 
-export type ThrottlerName = 'auth' | 'auth-ip' | 'api-token';
+export type ThrottlerName = 'auth' | 'auth-ip' | 'api-token' | 'invite-email';
 
 export const USE_THROTTLER_KEY = 'kora:use-throttler';
 
@@ -15,3 +15,9 @@ export const AuthThrottle = () => applyDecorators(enable('auth', 'auth-ip'));
 
 /** Rate limits a route per API token (100/min). */
 export const ApiTokenThrottle = () => applyDecorators(enable('api-token'));
+
+/**
+ * Rate limits email invitations per signed-in inviter (30/hour); requests without a body `email`
+ * (link invites) are not counted.
+ */
+export const InviteEmailThrottle = () => applyDecorators(enable('invite-email'));

@@ -10,11 +10,13 @@ export interface EmailLayoutProps {
   locale: Locale;
   /** Inbox preview text. */
   preview: string;
+  /** Replaces the default footer, which assumes the recipient has a Kora account. */
+  footer?: string;
   children: ReactNode;
 }
 
 /** Base layout shared by every email; `locale` sets the document language and footer copy. */
-export function EmailLayout({ locale, preview, children }: EmailLayoutProps) {
+export function EmailLayout({ locale, preview, footer, children }: EmailLayoutProps) {
   const t = pick(strings, locale);
   return (
     <Html lang={locale}>
@@ -25,7 +27,9 @@ export function EmailLayout({ locale, preview, children }: EmailLayoutProps) {
           style={{ backgroundColor: '#ffffff', margin: '24px auto', padding: 24, maxWidth: 560 }}
         >
           <Section>{children}</Section>
-          <Text style={{ color: '#71717a', fontSize: 12, marginTop: 24 }}>{t.footer}</Text>
+          <Text style={{ color: '#71717a', fontSize: 12, marginTop: 24 }}>
+            {footer ?? t.footer}
+          </Text>
         </Container>
       </Body>
     </Html>

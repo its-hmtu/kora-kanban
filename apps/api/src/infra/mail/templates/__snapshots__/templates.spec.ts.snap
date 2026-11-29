@@ -13,7 +13,7 @@ https://kora.test/invite/abc
 
 This invitation expires in 7 days. If you were not expecting it, you can ignore this email.
 
-You are receiving this email because of activity on your Kora account."
+You are receiving this email because someone invited this address to a Kora workspace."
 `;
 
 exports[`email templates > reset-password: English strings from en.json, greeting, link and button 1`] = `

@@ -3,7 +3,9 @@ import {
   changePasswordSchema,
   forgotSchema,
   loginSchema,
+  nextPathSchema,
   registerSchema,
+  resendVerificationSchema,
   resetSchema,
   updateMeSchema,
   verifyEmailSchema,
@@ -33,6 +35,31 @@ describe('registerSchema', () => {
     expect(registerSchema.parse({ ...good, name: '  Ada  ' }).name).toBe('Ada');
     expect(registerSchema.safeParse({ ...good, name: '   ' }).success).toBe(false);
     expect(registerSchema.safeParse({ ...good, name: ` ${'n'.repeat(100)} ` }).success).toBe(true);
+  });
+});
+
+describe('nextPathSchema', () => {
+  it('accepts a same-origin path only', () => {
+    for (const ok of ['/', '/invite/abc_-', '/w/acme?x=1#y']) {
+      expect(nextPathSchema.safeParse(ok).success).toBe(true);
+    }
+    for (const bad of [
+      '',
+      'invite/x',
+      'https://evil.example',
+      '//evil',
+      '/\\evil',
+      '/a\nb',
+      '/'.repeat(513),
+    ]) {
+      expect(nextPathSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+  it('is optional in register and resend (resend takes no body at all)', () => {
+    expect(registerSchema.parse({ ...good, next: '/invite/t' }).next).toBe('/invite/t');
+    expect(registerSchema.safeParse({ ...good, next: '//evil' }).success).toBe(false);
+    expect(resendVerificationSchema.parse(undefined)).toEqual({});
+    expect(resendVerificationSchema.parse({ next: '/invite/t' })).toEqual({ next: '/invite/t' });
   });
 });
 

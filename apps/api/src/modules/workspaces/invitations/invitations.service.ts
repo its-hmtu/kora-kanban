@@ -90,8 +90,9 @@ export class InvitationsService {
   ) {}
 
   /**
-   * Creates an invite. Inviting an Admin needs "Invite or promote to Admin". An email invite to an
-   * existing member → 409 CONFLICT; a pending invite for the same address is revoked and replaced,
+   * Creates an invite. Inviting an Admin needs "Invite or promote to Admin". An email invite needs
+   * the inviter's own email verified (403 EMAIL_NOT_VERIFIED); one to an existing member → 409
+   * CONFLICT; a pending invite for the same address is revoked and replaced,
    * and the invitation email is enqueued after commit. `url` is the only copy of the token.
    *
    * The inviter's access is decided inside the transaction, from locked rows, in the order
@@ -115,13 +116,17 @@ export class InvitationsService {
       const [ws] = await tx.$queryRaw<unknown[]>`
         SELECT 1 FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR KEY SHARE`;
       if (!ws) throw notFound();
-      await lockUserForMembership(tx, inviterId, sessionId);
+      const inviterUser = await lockUserForMembership(tx, inviterId, sessionId);
       const [inviter] = await tx.$queryRaw<{ role: WorkspaceRole }[]>`
         SELECT "role"::text AS "role" FROM "WorkspaceMember"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${inviterId}::uuid
         FOR SHARE`;
       if (!inviter) throw notFound();
       if (!mayInvite(inviter.role, role)) throw new DomainError(ErrorCode.FORBIDDEN, 403);
+      if (email !== undefined && !inviterUser.emailVerifiedAt) {
+        // Email invites send mail on the inviter's behalf (anti-spam, with the route's rate limit).
+        throw new DomainError(ErrorCode.FORBIDDEN, 403, { reason: 'EMAIL_NOT_VERIFIED' });
+      }
       if (email !== undefined) {
         // Serializes invites for one address, so "revoke and replace" leaves one pending invite.
         await tx.$executeRaw`
