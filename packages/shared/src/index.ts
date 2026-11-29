@@ -3,6 +3,8 @@ export * from './errors';
 export * from './schemas/common';
 export * from './schemas/auth';
 export * from './schemas/workspace';
+export * from './schemas/board';
+export * from './schemas/card';
 export * from './permissions';
 export * from './events/envelope';
 export * from './ordering';

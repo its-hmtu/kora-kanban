@@ -28,6 +28,7 @@ model Workspace {
   createdBy   User              @relation("WorkspaceCreatedBy", fields: [createdById], references: [id])
   members     WorkspaceMember[]
   invitations Invitation[]
+  boards      Board[]
 }
 
 model WorkspaceMember {

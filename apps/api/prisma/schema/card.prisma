@@ -1,0 +1,50 @@
+// Cards, P1 core (data-model.md §3). Title length (1-200) is a CHECK constraint added by hand in
+// the `boards_cards_activity` migration. `columnId` → Column is Restrict: columns are archived,
+// never deleted while they hold cards. A board delete still cascades to both, because Postgres
+// runs the checks queued by cascaded deletes only after the whole cascade (covered by a test).
+
+enum CardPriority {
+  NONE
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Card {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  boardId         String       @db.Uuid
+  /// Per-board sequential number (Board.nextCardNumber).
+  number          Int
+  /// null only when in the backlog (P4).
+  columnId        String?      @db.Uuid
+  /// Fractional-index key (research B5).
+  position        String
+  title           String
+  /// ProseMirror JSON (research B8).
+  description     Json?
+  /// Plain text derived from `description`, for search.
+  descriptionText String       @default("")
+  priority        CardPriority @default(NONE)
+  startDate       DateTime?    @db.Timestamptz(3)
+  dueDate         DateTime?    @db.Timestamptz(3)
+  completedAt     DateTime?    @db.Timestamptz(3)
+  createdById     String       @db.Uuid
+  updatedById     String       @db.Uuid
+  archivedAt      DateTime?    @db.Timestamptz(3)
+  archivedById    String?      @db.Uuid
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @db.Timestamptz(3)
+
+  board      Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  column     Column? @relation(fields: [columnId], references: [id], onDelete: Restrict)
+  createdBy  User    @relation("CardCreatedBy", fields: [createdById], references: [id])
+  updatedBy  User    @relation("CardUpdatedBy", fields: [updatedById], references: [id])
+  archivedBy User?   @relation("CardArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+
+  activity ActivityEvent[]
+
+  @@unique([boardId, number])
+  @@index([columnId, position])
+  @@index([boardId, dueDate])
+}

@@ -1,0 +1,48 @@
+// Activity history, transactional outbox and offline-replay idempotency (data-model.md §4).
+// The partial index on undispatched OutboxEvent rows is created by hand in the
+// `boards_cards_activity` migration. OutboxEvent has no FKs on purpose: a `board.deleted` event
+// is written in the transaction that deletes the board and must outlive it until dispatched.
+
+/// Immutable: never updated or deleted (except by the cascade of a board/workspace delete).
+model ActivityEvent {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  boardId      String   @db.Uuid
+  cardId       String?  @db.Uuid
+  /// null = system / automation
+  actorId      String?  @db.Uuid
+  type         String
+  data         Json
+  boardVersion BigInt
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  /// SetNull: a card's history survives the card's permanent delete.
+  card  Card? @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  actor User? @relation("ActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([boardId, createdAt])
+  @@index([cardId, createdAt])
+}
+
+model OutboxEvent {
+  id           BigInt    @id @default(autoincrement())
+  boardId      String?   @db.Uuid
+  userId       String?   @db.Uuid
+  topic        String
+  payload      Json
+  boardVersion BigInt?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  dispatchedAt DateTime? @db.Timestamptz(3)
+
+  @@index([boardId, boardVersion])
+}
+
+/// Idempotency for offline replay (research B12); retained 7 days.
+model ProcessedMutation {
+  clientMutationId String   @id @db.Uuid
+  userId           String   @db.Uuid
+  response         Json
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

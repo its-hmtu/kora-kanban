@@ -41,6 +41,19 @@ model User {
   workspaceMembers    WorkspaceMember[]
   sentInvitations     Invitation[]      @relation("InvitationInvitedBy")
   acceptedInvitations Invitation[]      @relation("InvitationAcceptedBy")
+
+  boardMembers       BoardMember[]
+  createdBoards      Board[]             @relation("BoardCreatedBy")
+  updatedBoards      Board[]             @relation("BoardUpdatedBy")
+  archivedBoards     Board[]             @relation("BoardArchivedBy")
+  createdColumns     Column[]            @relation("ColumnCreatedBy")
+  updatedColumns     Column[]            @relation("ColumnUpdatedBy")
+  archivedColumns    Column[]            @relation("ColumnArchivedBy")
+  createdCards       Card[]              @relation("CardCreatedBy")
+  updatedCards       Card[]              @relation("CardUpdatedBy")
+  archivedCards      Card[]              @relation("CardArchivedBy")
+  activity           ActivityEvent[]     @relation("ActivityActor")
+  processedMutations ProcessedMutation[]
 }
 
 model Session {

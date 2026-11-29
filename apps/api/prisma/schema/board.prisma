@@ -1,0 +1,120 @@
+// Boards, board members, columns and labels (data-model.md §1 BoardMember, §2).
+// Name lengths (Board 1-100, Column 1-60, Label 0-40) are CHECK constraints added by hand in the
+// `boards_cards_activity` migration (Prisma cannot express CHECK constraints). Users are
+// soft-deleted, so the createdById / updatedById FKs keep the default Restrict and the nullable
+// archivedById FKs are SetNull.
+
+enum BoardVisibility {
+  PRIVATE
+  WORKSPACE
+}
+
+enum BoardMode {
+  KANBAN
+  SCRUM
+}
+
+enum BoardRole {
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum ColumnCategory {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+/// The 12 palette tokens, `LABEL_COLORS` in @kora/shared (kept equal by a test).
+enum LabelColor {
+  red
+  orange
+  amber
+  yellow
+  lime
+  green
+  teal
+  cyan
+  blue
+  indigo
+  purple
+  pink
+}
+
+model Board {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  workspaceId    String          @db.Uuid
+  name           String
+  visibility     BoardVisibility
+  mode           BoardMode       @default(KANBAN)
+  /// +1 on every change (research B6); serialized as a decimal string.
+  version        BigInt          @default(0)
+  nextCardNumber Int             @default(1)
+  createdById    String          @db.Uuid
+  updatedById    String          @db.Uuid
+  archivedAt     DateTime?       @db.Timestamptz(3)
+  archivedById   String?         @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy  User      @relation("BoardCreatedBy", fields: [createdById], references: [id])
+  updatedBy  User      @relation("BoardUpdatedBy", fields: [updatedById], references: [id])
+  archivedBy User?     @relation("BoardArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+
+  members  BoardMember[]
+  columns  Column[]
+  labels   Label[]
+  cards    Card[]
+  activity ActivityEvent[]
+
+  @@index([workspaceId])
+}
+
+model BoardMember {
+  boardId String    @db.Uuid
+  userId  String    @db.Uuid
+  role    BoardRole
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([boardId, userId])
+  @@index([userId])
+}
+
+model Column {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  boardId      String         @db.Uuid
+  name         String
+  /// Fractional-index key (research B5).
+  position     String
+  category     ColumnCategory
+  createdById  String         @db.Uuid
+  updatedById  String         @db.Uuid
+  archivedAt   DateTime?      @db.Timestamptz(3)
+  archivedById String?        @db.Uuid
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @db.Timestamptz(3)
+
+  board      Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy  User  @relation("ColumnCreatedBy", fields: [createdById], references: [id])
+  updatedBy  User  @relation("ColumnUpdatedBy", fields: [updatedById], references: [id])
+  archivedBy User? @relation("ColumnArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+
+  cards Card[]
+
+  @@index([boardId, position])
+}
+
+model Label {
+  id      String     @id @default(uuid(7)) @db.Uuid
+  boardId String     @db.Uuid
+  name    String
+  color   LabelColor
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@index([boardId])
+}
