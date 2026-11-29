@@ -67,6 +67,7 @@ const snapshot = (): BoardSnapshot => ({
   members: [],
   cards: [card('k1', 'c1', 'a0'), card('k2', 'c1', 'a1'), card('k3', 'c2', 'a0')],
   boardVersion: '5',
+  myRole: 'ADMIN',
 });
 
 const json = (body: unknown, status = 200) =>

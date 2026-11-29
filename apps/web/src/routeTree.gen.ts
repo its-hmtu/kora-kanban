@@ -20,6 +20,7 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppWWorkspaceSlugRouteImport } from './routes/_app/w/$workspaceSlug'
+import { Route as AppBBoardIdIndexRouteImport } from './routes/_app/b/$boardId/index'
 import { Route as AppWWorkspaceSlugIndexRouteImport } from './routes/_app/w/$workspaceSlug/index'
 import { Route as AppWWorkspaceSlugSettingsIndexRouteImport } from './routes/_app/w/$workspaceSlug/settings/index'
 import { Route as AppWWorkspaceSlugSettingsMembersRouteImport } from './routes/_app/w/$workspaceSlug/settings/members'
@@ -77,6 +78,11 @@ const AppWWorkspaceSlugRoute = AppWWorkspaceSlugRouteImport.update({
   path: '/w/$workspaceSlug',
   getParentRoute: () => AppRoute,
 } as any)
+const AppBBoardIdIndexRoute = AppBBoardIdIndexRouteImport.update({
+  id: '/b/$boardId/',
+  path: '/b/$boardId/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWWorkspaceSlugIndexRoute = AppWWorkspaceSlugIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -105,6 +111,7 @@ export interface FileRoutesByFullPath {
   '/invite/$token': typeof InviteTokenRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
+  '/b/$boardId/': typeof AppBBoardIdIndexRoute
   '/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
   '/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/invite/$token': typeof InviteTokenRoute
   '/settings/profile': typeof AppSettingsProfileRoute
+  '/b/$boardId': typeof AppBBoardIdIndexRoute
   '/w/$workspaceSlug': typeof AppWWorkspaceSlugIndexRoute
   '/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/w/$workspaceSlug/settings': typeof AppWWorkspaceSlugSettingsIndexRoute
@@ -135,6 +143,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
+  '/_app/b/$boardId/': typeof AppBBoardIdIndexRoute
   '/_app/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
   '/_app/w/$workspaceSlug/settings/members': typeof AppWWorkspaceSlugSettingsMembersRoute
   '/_app/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
@@ -151,6 +160,7 @@ export interface FileRouteTypes {
     | '/invite/$token'
     | '/settings/profile'
     | '/w/$workspaceSlug'
+    | '/b/$boardId/'
     | '/w/$workspaceSlug/'
     | '/w/$workspaceSlug/settings/members'
     | '/w/$workspaceSlug/settings/'
@@ -164,6 +174,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/invite/$token'
     | '/settings/profile'
+    | '/b/$boardId'
     | '/w/$workspaceSlug'
     | '/w/$workspaceSlug/settings/members'
     | '/w/$workspaceSlug/settings'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/settings/profile'
     | '/_app/w/$workspaceSlug'
+    | '/_app/b/$boardId/'
     | '/_app/w/$workspaceSlug/'
     | '/_app/w/$workspaceSlug/settings/members'
     | '/_app/w/$workspaceSlug/settings/'
@@ -270,6 +282,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceSlugRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/b/$boardId/': {
+      id: '/_app/b/$boardId/'
+      path: '/b/$boardId'
+      fullPath: '/b/$boardId/'
+      preLoaderRoute: typeof AppBBoardIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/w/$workspaceSlug/': {
       id: '/_app/w/$workspaceSlug/'
       path: '/'
@@ -313,12 +332,14 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
   AppWWorkspaceSlugRoute: typeof AppWWorkspaceSlugRouteWithChildren
+  AppBBoardIdIndexRoute: typeof AppBBoardIdIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppSettingsProfileRoute: AppSettingsProfileRoute,
   AppWWorkspaceSlugRoute: AppWWorkspaceSlugRouteWithChildren,
+  AppBBoardIdIndexRoute: AppBBoardIdIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

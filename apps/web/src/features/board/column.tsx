@@ -1,0 +1,428 @@
+import {
+  COLUMN_NAME_MAX,
+  CARD_TITLE_MAX,
+  createCardSchema,
+  createColumnSchema,
+  type CardSummary,
+  type ColumnCategory,
+  type ColumnDto,
+} from '@kora/shared';
+import { useDroppable } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { GripVertical, Plus } from 'lucide-react';
+import { useCallback, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import type { BoardAbilities } from './abilities';
+import { useArchiveColumn, useCreateCard, useUpdateColumn } from './api';
+import type { DragData } from './board-dnd';
+import { CardTile } from './card-tile';
+import { ColumnMenu } from './column-menu';
+import { boardFailure } from './errors';
+
+/** Estimated card height before measuring (px); rows are measured once rendered. */
+const CARD_ESTIMATE = 72;
+const CARD_GAP = 8;
+/** Rows rendered beyond the visible ones, so short keyboard and pointer drags find neighbours. */
+const OVERSCAN = 6;
+
+/** The droppable id of a column's card list. */
+export const columnBodyId = (columnId: string) => `column-body:${columnId}`;
+
+export interface ColumnProps {
+  boardId: string;
+  column: ColumnDto;
+  /** Its place on the board (exposed as `data-column-index`). */
+  index: number;
+  /** The column's cards in position order. */
+  cards: CardSummary[];
+  abilities: BoardAbilities;
+  /** What is being dragged on the board: droppables of the other kind are disabled meanwhile. */
+  dragType: 'card' | 'column' | null;
+  activeCardId: string | null;
+  onOpenCard: (cardId: string) => void;
+}
+
+/**
+ * A board column: a sortable item dragged by its handle, with an inline-rename header, the actions
+ * menu, a virtualized card list (also the drop target for appending) and the "Add card" composer.
+ */
+export function Column({
+  boardId,
+  column,
+  index,
+  cards,
+  abilities,
+  dragType,
+  activeCardId,
+  onOpenCard,
+}: ColumnProps) {
+  const { t } = useTranslation('board');
+  const headingId = useId();
+  const [renaming, setRenaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const update = useUpdateColumn(boardId);
+  const archive = useArchiveColumn(boardId);
+  const data: DragData = { type: 'column' };
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: column.id,
+    data,
+    disabled: { draggable: !abilities.writeColumns, droppable: dragType === 'card' },
+  });
+
+  const setCategory = async (category: ColumnCategory) => {
+    setError(null);
+    try {
+      await update.mutateAsync({ columnId: column.id, category });
+    } catch (err) {
+      setError(boardFailure(err, t));
+    }
+  };
+  const archiveColumn = async () => {
+    setError(null);
+    try {
+      await archive.mutateAsync(column.id);
+    } catch (err) {
+      setError(boardFailure(err, t));
+    }
+  };
+
+  return (
+    <section
+      ref={setNodeRef}
+      data-testid={`column-${column.id}`}
+      data-column-index={index}
+      aria-labelledby={headingId}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(
+        'bg-muted/60 flex w-72 shrink-0 flex-col self-start rounded-lg',
+        isDragging && 'opacity-50',
+      )}
+    >
+      <header className="flex items-center gap-1 p-2">
+        {abilities.writeColumns ? (
+          <Button
+            ref={setActivatorNodeRef}
+            variant="ghost"
+            size="icon-xs"
+            className="cursor-grab"
+            {...attributes}
+            {...listeners}
+            aria-label={t('column.drag', { name: column.name })}
+          >
+            <GripVertical />
+          </Button>
+        ) : null}
+        {renaming ? (
+          <RenameInput
+            name={column.name}
+            pending={update.isPending}
+            onCancel={() => {
+              setRenaming(false);
+              setError(null);
+            }}
+            onInvalid={setError}
+            onSave={async (name) => {
+              setError(null);
+              try {
+                await update.mutateAsync({ columnId: column.id, name });
+                setRenaming(false);
+              } catch (err) {
+                setError(boardFailure(err, t));
+              }
+            }}
+          />
+        ) : (
+          <h2
+            id={headingId}
+            aria-label={column.name}
+            className="min-w-0 flex-1 truncate text-sm font-semibold"
+          >
+            {abilities.writeColumns ? (
+              <button
+                type="button"
+                aria-label={t('column.rename', { name: column.name })}
+                className="max-w-full truncate rounded px-1 text-left hover:underline"
+                onClick={() => setRenaming(true)}
+              >
+                {column.name}
+              </button>
+            ) : (
+              <span className="px-1">{column.name}</span>
+            )}
+          </h2>
+        )}
+        <span className="text-muted-foreground shrink-0 text-xs">
+          {t('column.cardCount', { count: cards.length })}
+        </span>
+        {abilities.writeColumns || abilities.archiveColumns ? (
+          <ColumnMenu
+            name={column.name}
+            category={column.category}
+            canEdit={abilities.writeColumns}
+            canArchive={abilities.archiveColumns}
+            onRename={() => setRenaming(true)}
+            onSetCategory={(category) => void setCategory(category)}
+            onArchive={archiveColumn}
+          />
+        ) : null}
+      </header>
+      {error ? (
+        <p role="alert" className="text-destructive px-3 pb-2 text-xs">
+          {error}
+        </p>
+      ) : null}
+      <CardList
+        column={column}
+        cards={cards}
+        abilities={abilities}
+        dragType={dragType}
+        activeCardId={activeCardId}
+        onOpenCard={onOpenCard}
+      />
+      {abilities.writeCards ? <CardComposer boardId={boardId} columnId={column.id} /> : null}
+    </section>
+  );
+}
+
+interface RenameInputProps {
+  name: string;
+  pending: boolean;
+  onSave: (name: string) => Promise<void>;
+  onCancel: () => void;
+  onInvalid: (message: string) => void;
+}
+
+/** Enter (or leaving the field) saves, Escape cancels; an unchanged name just closes. */
+function RenameInput({ name, pending, onSave, onCancel, onInvalid }: RenameInputProps) {
+  const { t } = useTranslation('board');
+  const [value, setValue] = useState(name);
+  const done = useRef(false);
+
+  const save = () => {
+    if (done.current || pending) return;
+    const parsed = createColumnSchema.shape.name.safeParse(value);
+    if (!parsed.success) {
+      const tooLong = parsed.error.issues.some((issue) => issue.code === 'too_big');
+      onInvalid(
+        tooLong
+          ? t('column.errors.nameTooLong', { max: COLUMN_NAME_MAX })
+          : t('column.errors.nameRequired'),
+      );
+      return;
+    }
+    if (parsed.data === name) {
+      done.current = true;
+      onCancel();
+      return;
+    }
+    void onSave(parsed.data);
+  };
+
+  return (
+    <Input
+      autoFocus
+      aria-label={t('column.nameLabel')}
+      value={value}
+      disabled={pending}
+      className="h-8 flex-1"
+      onChange={(event) => setValue(event.target.value)}
+      onFocus={(event) => event.target.select()}
+      onBlur={save}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          save();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          done.current = true;
+          onCancel();
+        }
+      }}
+    />
+  );
+}
+
+type CardListProps = Pick<
+  ColumnProps,
+  'column' | 'cards' | 'abilities' | 'dragType' | 'activeCardId' | 'onOpenCard'
+>;
+
+/**
+ * The column's cards, virtualized (SC-003): only the rows in view plus an overscan are mounted.
+ * The dragged card is always kept mounted so a drag survives scrolling it out of view. Every card
+ * stays in the SortableContext, but only mounted ones are drop targets: a drop lands next to a
+ * visible card, or at the end via the list itself.
+ */
+function CardList({ column, cards, abilities, dragType, activeCardId, onOpenCard }: CardListProps) {
+  const { t } = useTranslation('board');
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const body: DragData = { type: 'column-body', columnId: column.id };
+  const { setNodeRef, isOver } = useDroppable({
+    id: columnBodyId(column.id),
+    data: body,
+    disabled: dragType === 'column',
+  });
+  const activeIndex = activeCardId ? cards.findIndex((c) => c.id === activeCardId) : -1;
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      return activeIndex < 0 || indexes.includes(activeIndex)
+        ? indexes
+        : [...indexes, activeIndex].sort((a, b) => a - b);
+    },
+    [activeIndex],
+  );
+  const virtualizer = useVirtualizer({
+    count: cards.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => CARD_ESTIMATE,
+    gap: CARD_GAP,
+    overscan: OVERSCAN,
+    getItemKey: (i) => cards[i]!.id,
+    rangeExtractor,
+  });
+
+  return (
+    <div
+      ref={(node) => {
+        scrollRef.current = node;
+        setNodeRef(node);
+      }}
+      data-column-body=""
+      role="list"
+      aria-label={t('column.cards', { name: column.name })}
+      className={cn(
+        'max-h-[calc(100dvh-16rem)] min-h-12 overflow-y-auto px-2 pb-2',
+        isOver && 'bg-accent/50 rounded-md',
+      )}
+    >
+      <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+          {virtualizer.getVirtualItems().map((row) => {
+            const card = cards[row.index]!;
+            return (
+              <div
+                key={row.key}
+                role="listitem"
+                data-index={row.index}
+                ref={virtualizer.measureElement}
+                className="absolute inset-x-0 top-0"
+                style={{ transform: `translateY(${row.start}px)` }}
+              >
+                <CardTile
+                  card={card}
+                  disabled={!abilities.writeCards}
+                  dropDisabled={dragType === 'column'}
+                  onOpen={onOpenCard}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </SortableContext>
+    </div>
+  );
+}
+
+/** "Add card" at the bottom of the column: Enter adds and keeps it open, Escape closes it. */
+function CardComposer({ boardId, columnId }: { boardId: string; columnId: string }) {
+  const { t } = useTranslation('board');
+  const create = useCreateCard(boardId);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const close = () => {
+    setOpen(false);
+    setTitle('');
+    setError(null);
+  };
+
+  const submit = async () => {
+    if (create.isPending) return;
+    const parsed = createCardSchema.shape.title.safeParse(title);
+    if (!parsed.success) {
+      const tooLong = parsed.error.issues.some((issue) => issue.code === 'too_big');
+      setError(tooLong ? t('column.composer.tooLong', { max: CARD_TITLE_MAX }) : null);
+      return;
+    }
+    setError(null);
+    try {
+      await create.mutateAsync({ columnId, title: parsed.data });
+      setTitle('');
+      inputRef.current?.focus();
+    } catch (err) {
+      setError(boardFailure(err, t));
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="p-2 pt-0">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground w-full justify-start"
+          onClick={() => setOpen(true)}
+        >
+          <Plus />
+          {t('column.composer.open')}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="space-y-2 p-2 pt-0"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <Input
+        ref={inputRef}
+        autoFocus
+        aria-label={t('column.composer.label')}
+        placeholder={t('column.composer.label')}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void submit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
+          }
+        }}
+      />
+      {error ? (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={create.isPending}>
+          {t('column.composer.submit')}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={close}>
+          {t('column.composer.cancel')}
+        </Button>
+      </div>
+    </form>
+  );
+}

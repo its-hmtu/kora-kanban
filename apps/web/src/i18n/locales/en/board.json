@@ -26,5 +26,90 @@
     "submit": "Create",
     "submitting": "Creating...",
     "cancel": "Cancel"
+  },
+  "view": {
+    "loading": "Loading board...",
+    "loadFailed": "The board could not be loaded.",
+    "retry": "Retry",
+    "notFound": {
+      "title": "Board not found",
+      "description": "This board does not exist, or you do not have access to it."
+    },
+    "archived": "This board is archived and read-only.",
+    "columns": "Columns",
+    "noColumns": "This board has no columns yet.",
+    "moveFailed": "The column could not be moved."
+  },
+  "column": {
+    "drag": "Move column {{name}}",
+    "rename": "Rename column {{name}}",
+    "nameLabel": "Column name",
+    "cardCount_one": "{{count}} card",
+    "cardCount_other": "{{count}} cards",
+    "cards": "Cards in {{name}}",
+    "menu": {
+      "trigger": "Actions for column {{name}}",
+      "rename": "Rename",
+      "setCategory": "Set category",
+      "archive": "Archive"
+    },
+    "category": {
+      "TODO": "To do",
+      "IN_PROGRESS": "In progress",
+      "DONE": "Done"
+    },
+    "archiveConfirm": {
+      "title": "Archive column {{name}}?",
+      "description": "The column and its cards move to the archive. You can restore them later.",
+      "confirm": "Archive",
+      "cancel": "Cancel"
+    },
+    "composer": {
+      "open": "Add card",
+      "label": "Card title",
+      "submit": "Add card",
+      "cancel": "Cancel",
+      "tooLong": "Card titles can be at most {{max}} characters."
+    },
+    "errors": {
+      "nameRequired": "Enter a column name.",
+      "nameTooLong": "Column names can be at most {{max}} characters."
+    }
+  },
+  "card": {
+    "number": "#{{number}}",
+    "priority": {
+      "LOW": "Low",
+      "MEDIUM": "Medium",
+      "HIGH": "High",
+      "URGENT": "Urgent"
+    },
+    "dialog": {
+      "description": "Card details arrive in a later release.",
+      "close": "Close"
+    }
+  },
+  "errors": {
+    "archived": "This board is archived and read-only."
+  },
+  "dnd": {
+    "instructions": "To pick up a card or a column, focus it and press Space. While dragging, use the arrow keys to move it, press Space again to drop it, or press Escape to cancel.",
+    "card": {
+      "start": "Picked up card {{title}}.",
+      "overCard": "Card {{title}} is over card {{target}} in {{column}}.",
+      "overColumn": "Card {{title}} is over column {{column}}.",
+      "overNone": "Card {{title}} is no longer over a column.",
+      "dropped": "Card {{title}} was dropped in column {{column}}.",
+      "droppedNone": "Card {{title}} was returned to its place.",
+      "cancelled": "Moving card {{title}} was cancelled."
+    },
+    "column": {
+      "start": "Picked up column {{name}}.",
+      "over": "Column {{name}} is over column {{target}}.",
+      "overNone": "Column {{name}} is no longer over a column.",
+      "dropped": "Column {{name}} was dropped at position {{position}} of {{count}}.",
+      "droppedNone": "Column {{name}} was returned to its place.",
+      "cancelled": "Moving column {{name}} was cancelled."
+    }
   }
 }

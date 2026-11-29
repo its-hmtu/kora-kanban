@@ -66,7 +66,7 @@ function AppLayout() {
         <aside data-testid="sidebar" className="text-muted-foreground w-60 border-r p-4 text-sm">
           <WorkspaceSwitcher me={me} currentSlug={workspaceSlug} />
         </aside>
-        <main className="flex-1 p-4">
+        <main className="min-w-0 flex-1 p-4">
           <Outlet />
         </main>
       </div>

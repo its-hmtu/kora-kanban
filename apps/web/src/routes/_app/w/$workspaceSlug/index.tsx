@@ -43,9 +43,9 @@ function WorkspaceHome() {
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {boards.data?.map((board) => (
               <li key={board.id}>
-                {/* The board page route arrives with the board view; the path is fixed by the API contract. */}
                 <Link
-                  to={`/b/${board.id}` as string}
+                  to="/b/$boardId"
+                  params={{ boardId: board.id }}
                   className="hover:bg-accent block space-y-1 rounded-lg border p-4"
                 >
                   <span className="block font-medium">{board.name}</span>

@@ -54,8 +54,7 @@ export function CreateBoardDialog({ wid, children }: { wid: string; children: Re
     try {
       const created = await create.mutateAsync(values);
       onOpenChange(false);
-      // The board page route arrives with the board view; the path is fixed by the API contract.
-      await navigate({ to: `/b/${created.id}` as string });
+      await navigate({ to: '/b/$boardId', params: { boardId: created.id } });
     } catch (err) {
       setFormError(workspaceFailure(err, t));
     }
