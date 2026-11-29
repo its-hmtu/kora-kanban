@@ -187,6 +187,8 @@ describe('board mutations', () => {
     });
     expect(cached().board.name).toBe('Roadmap');
     expect(cached().boardVersion).toBe('5');
+    // The change may not be in the cache: it is refetched rather than dropped.
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
   });
 
   it('useArchiveBoard marks the cached board archived and refreshes lists', async () => {
@@ -384,5 +386,140 @@ describe('useMoveCard', () => {
     });
     expect(cached()).toEqual(before);
     expect(toast.error).toHaveBeenCalledWith('Archived');
+  });
+});
+
+describe('useMoveCard concurrency', () => {
+  const find = (id: string) => cached().cards.find((c) => c.id === id)!;
+  const gates = () => {
+    const releases: Record<string, () => void> = {};
+    const wait = (id: string) => new Promise<void>((r) => (releases[id] = r));
+    return { releases, wait };
+  };
+
+  it('a failed first move leaves the second move optimistic state alone', async () => {
+    seed();
+    const g = gates();
+    const a = g.wait('a');
+    const b = g.wait('b');
+    stub({
+      'POST /cards/k1/move': async () => {
+        await a;
+        return json({ error: { code: 'CONFLICT', message: 'no' } }, 409);
+      },
+      'POST /cards/k2/move': async () => {
+        await b;
+        return json({ position: 'a0V', boardVersion: '6' });
+      },
+    });
+    client = createQueryClient();
+    seed();
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    act(() => {
+      result.current.mutate({ cardId: 'k1', toColumnId: 'c2' });
+      result.current.mutate({ cardId: 'k2', toColumnId: 'c2' });
+    });
+    await waitFor(() => expect(find('k2').columnId).toBe('c2'));
+    expect(find('k1').columnId).toBe('c2');
+    await act(async () => {
+      g.releases.a!();
+      await waitFor(() => expect(find('k1').columnId).toBe('c1'));
+    });
+    expect(find('k1').position).toBe('a0');
+    expect(find('k2').columnId).toBe('c2'); // B survives A's rollback
+    await act(async () => {
+      g.releases.b!();
+      await waitFor(() => expect(find('k2').position).toBe('a0V'));
+    });
+    expect(find('k2').columnId).toBe('c2');
+    expect(find('k1').columnId).toBe('c1');
+    expect(cached().boardVersion).toBe('6');
+  });
+
+  it('a failed second move keeps the first confirmed position and version', async () => {
+    seed();
+    stub({
+      'POST /cards/k1/move': () => json({ position: 'a0V', boardVersion: '6' }),
+      'POST /cards/k2/move': () => json({ error: { code: 'CONFLICT', message: 'no' } }, 409),
+    });
+    client = createQueryClient();
+    seed();
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k1', toColumnId: 'c2' });
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ cardId: 'k2', toColumnId: 'c2' }).catch(() => undefined);
+    });
+    expect(find('k1')).toMatchObject({ columnId: 'c2', position: 'a0V' });
+    expect(find('k2')).toMatchObject({ columnId: 'c1', position: 'a1' });
+    expect(cached().boardVersion).toBe('6');
+  });
+
+  it('responses arriving out of order converge on the server state', async () => {
+    const server: BoardSnapshot = snapshot();
+    server.boardVersion = '7';
+    server.cards = [card('k1', 'c2', 'a1'), card('k2', 'c2', 'a0V'), card('k3', 'c2', 'a0')];
+    const g = gates();
+    const a = g.wait('a');
+    const b = g.wait('b');
+    stub({
+      'GET /boards/b1': () => json(server),
+      'POST /cards/k1/move': async () => {
+        await a;
+        return json({ position: 'a1', boardVersion: '6' });
+      },
+      'POST /cards/k2/move': async () => {
+        await b;
+        return json({ position: 'a0V', boardVersion: '7' });
+      },
+    });
+    seed();
+    renderHook(() => useBoard(BID), { wrapper });
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    act(() => {
+      result.current.mutate({ cardId: 'k1', toColumnId: 'c2' });
+      result.current.mutate({ cardId: 'k2', toColumnId: 'c2', afterCardId: 'k3' });
+    });
+    await waitFor(() => expect(find('k2').columnId).toBe('c2'));
+    await act(async () => {
+      g.releases.b!(); // the later move answers first
+      await waitFor(() => expect(cached().boardVersion).toBe('7'));
+    });
+    await act(async () => {
+      g.releases.a!();
+      await waitFor(() => expect(result.current.isPending).toBe(false));
+    });
+    await waitFor(() => expect(cached()).toEqual(server));
+  });
+
+  it('a move response older than the cache does not regress it', async () => {
+    seed();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    stub({
+      'POST /cards/k3/move': async () => {
+        await gate;
+        return json({ position: 'a0V', boardVersion: '6' });
+      },
+    });
+    const { result } = renderHook(() => useMoveCard(BID), { wrapper });
+    act(() => {
+      result.current.mutate({ cardId: 'k3', toColumnId: 'c1', afterCardId: 'k1' });
+    });
+    await waitFor(() => expect(find('k3').columnId).toBe('c1'));
+    // A newer state (e.g. from realtime) lands while the request is in flight.
+    const newer = snapshot();
+    newer.boardVersion = '9';
+    newer.cards = [card('k1', 'c1', 'a0'), card('k2', 'c1', 'a1'), card('k3', 'c2', 'a5')];
+    act(() => {
+      client.setQueryData(boardKey(BID), newer);
+    });
+    await act(async () => {
+      release();
+      await waitFor(() => expect(result.current.isPending).toBe(false));
+    });
+    expect(cached()).toEqual(newer);
+    expect(client.getQueryState(boardKey(BID))?.isInvalidated).toBe(true);
   });
 });
