@@ -9,9 +9,9 @@ import { ArchiveSheet } from './archive-sheet';
 import { BoardSettingsDialog } from './board-settings-dialog';
 
 /**
- * The board's title and visibility, with the archive (anyone who can restore from it) and the
- * settings (rename, visibility, members, archive/delete) buttons; each control is hidden unless
- * the caller's role allows what it leads to.
+ * The board's title and visibility, with the archive (viewable by every board role, its restore
+ * and delete actions only where the role allows them) and the settings (rename, visibility,
+ * members, archive/delete) buttons, hidden unless the caller's role allows what they lead to.
  */
 export function BoardHeader({
   snapshot,
@@ -23,21 +23,18 @@ export function BoardHeader({
   const { t } = useTranslation('board');
   const { data: me } = useMe();
   const { board } = snapshot;
-  const showArchive = abilities.archiveColumns || abilities.archiveCards || abilities.deleteCards;
   const showSettings = abilities.settings || abilities.manageMembers || abilities.lifecycle;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">{board.name}</h1>
       <Badge variant="outline">{t(`visibility.${board.visibility}`)}</Badge>
       <div className="ml-auto flex gap-2">
-        {showArchive ? (
-          <ArchiveSheet boardId={board.id} abilities={abilities}>
-            <Button variant="outline" size="sm">
-              <Archive />
-              {t('header.archive')}
-            </Button>
-          </ArchiveSheet>
-        ) : null}
+        <ArchiveSheet boardId={board.id} abilities={abilities}>
+          <Button variant="outline" size="sm">
+            <Archive />
+            {t('header.archive')}
+          </Button>
+        </ArchiveSheet>
         {showSettings ? (
           <BoardSettingsDialog
             board={board}

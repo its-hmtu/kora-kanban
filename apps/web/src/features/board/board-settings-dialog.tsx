@@ -53,11 +53,7 @@ const ROLES: BoardRole[] = ['ADMIN', 'MEMBER', 'VIEWER'];
 
 /** The highest board role a workspace role can hold (contracts/permissions.md "Role ceiling"). */
 export function roleCeiling(workspaceRole: WorkspaceRole): BoardRole {
-  return workspaceRole === 'OWNER' || workspaceRole === 'ADMIN'
-    ? 'ADMIN'
-    : workspaceRole === 'MEMBER'
-      ? 'MEMBER'
-      : 'VIEWER';
+  return workspaceRole === 'VIEWER' ? 'VIEWER' : 'ADMIN';
 }
 
 /** Board roles up to and including `ceiling`; all of them when it is unknown. */

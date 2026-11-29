@@ -97,19 +97,19 @@ describe('board header', () => {
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
   });
 
-  it('shows a Viewer neither', async () => {
+  it('shows a Viewer the (read-only) archive but not the settings', async () => {
     serve(snapshot({ myRole: 'VIEWER' }));
     renderAt(`/b/${BID}`);
     await screen.findByTestId('card-k1');
-    expect(screen.queryByRole('button', { name: 'Archived items' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Archived items' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Board settings' })).toBeNull();
   });
 
-  it('leaves an Admin of an archived board only the settings, with Restore (no rename or archive)', async () => {
+  it('leaves an Admin of an archived board the archive and the settings, with Restore (no rename or archive)', async () => {
     serve(snapshot({ archived: true, members: MEMBERS }));
     renderAt(`/b/${BID}`);
+    expect(await screen.findByRole('button', { name: 'Archived items' })).toBeInTheDocument();
     const dialog = await openSettings();
-    expect(screen.queryByRole('button', { name: 'Archived items' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Restore board' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Archive board' })).toBeNull();
     expect(within(dialog).queryByLabelText('Board name')).toBeNull();
@@ -205,9 +205,10 @@ describe('board settings: members', () => {
     renderAt(`/b/${BID}`);
     const dialog = await openSettings();
     const select = await within(dialog).findByRole('combobox', { name: 'Role for Bob' });
-    // Bob is a workspace Member: the ceiling is Member, so no Admin option.
+    // Bob is a workspace Member: the ceiling is Admin (contracts/permissions.md "Role ceiling").
     await waitFor(() =>
       expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual([
+        'ADMIN',
         'MEMBER',
         'VIEWER',
       ]),

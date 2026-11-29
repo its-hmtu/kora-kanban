@@ -32,8 +32,9 @@ interface ArchiveSheetProps {
 }
 
 /**
- * The archive: archived columns and cards, restorable by those who may archive them, and
- * permanently deletable (cards, after a confirmation) by those who may delete them.
+ * The archive: archived columns and cards, viewable by every board role, restorable by those who
+ * may archive them, and permanently deletable (cards, after a confirmation) by those who may
+ * delete them. On an archived board it is read-only (the abilities say so).
  */
 export function ArchiveSheet({ boardId, abilities, children }: ArchiveSheetProps) {
   const { t } = useTranslation('board');

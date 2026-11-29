@@ -190,4 +190,23 @@ describe('archive sheet', () => {
     expect(within(sheet).queryByRole('button', { name: /^Delete card/ })).toBeNull();
     expect(within(sheet).queryByRole('button', { name: /^Restore column/ })).toBeNull();
   });
+
+  it('shows a Viewer the archive read-only', async () => {
+    serve(snapshot({ myRole: 'VIEWER' }));
+    renderAt(`/b/${BID}`);
+    const sheet = await openArchive();
+    await within(sheet).findByTestId('archived-card-k8');
+    expect(within(sheet).getByTestId('archived-column-c9')).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: /^Restore/ })).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: /^Delete card/ })).toBeNull();
+  });
+
+  it('shows an Admin of an archived board the archive read-only', async () => {
+    serve(snapshot({ archived: true }));
+    renderAt(`/b/${BID}`);
+    const sheet = await openArchive();
+    await within(sheet).findByTestId('archived-card-k8');
+    expect(within(sheet).queryByRole('button', { name: /^Restore/ })).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: /^Delete card/ })).toBeNull();
+  });
 });
