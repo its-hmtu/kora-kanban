@@ -349,7 +349,7 @@ integration tests only where a rule is easy to get wrong.
 
 ### Tests for User Story 3 (Constitution IV) ⚠️
 
-- [ ] T076 [P] [US3] Integration tests in `apps/api/test/integration/card-move.spec.ts`:
+- [x] T076 [P] [US3] Integration tests in `apps/api/test/integration/card-move.spec.ts`:
   - A move within a column and across columns persists `position` order.
   - `afterCardId`/`beforeCardId` from a different column → 422.
   - **20 concurrent moves of different cards plus 10 concurrent moves of the same card** leave every card in exactly one column with no duplicates (SC-004).
@@ -358,13 +358,13 @@ integration tests only where a rule is easy to get wrong.
   - Moving into a DONE-category column sets `completedAt`, and moving out clears it.
   - A replayed `X-Client-Mutation-Id` returns the original result without applying the move twice.
   - Every endpoint in the board, column and card controllers produces exactly one `ActivityEvent` with a non-null `actorId` (or a system actor plus `data.automationRuleId` for automations), and sets `updatedById`.
-- [ ] T077 [P] [US3] Integration tests in `apps/api/test/integration/boards.spec.ts`:
+- [x] T077 [P] [US3] Integration tests in `apps/api/test/integration/boards.spec.ts`:
   - Creating with `template:"default"` makes To Do / In Progress / Done with categories TODO / IN_PROGRESS / DONE.
   - Archiving a column archives its cards, and restoring brings both back.
   - Permanently deleting a card requires the card to be archived first.
   - Deleting a board requires `{confirm: board name}`.
   - Every name and title length limit returns 422 when exceeded.
-- [ ] T078 [P] [US3] Permission tests in `apps/api/test/permissions/board.permissions.spec.ts`:
+- [x] T078 [P] [US3] Permission tests in `apps/api/test/permissions/board.permissions.spec.ts`:
   - Every P1 row of "Board permissions" in `contracts/permissions.md`, allowed and denied, for Admin, Member and Viewer. Later rows are covered by each phase's permission spec.
   - The effective-role cases: workspace OWNER/ADMIN is an implicit board ADMIN; a PRIVATE board gives 404 to a non-member workspace MEMBER; a WORKSPACE board defaults to MEMBER; a workspace VIEWER is capped at VIEWER.
   - A workspace MEMBER creates a PRIVATE board, then can view it and change its settings; a second workspace MEMBER gets 404.
@@ -372,33 +372,33 @@ integration tests only where a rule is easy to get wrong.
 
 ### Implementation for User Story 3
 
-- [ ] T079 [P] [US3] Create `apps/api/prisma/schema/board.prisma`:
+- [x] T079 [P] [US3] Create `apps/api/prisma/schema/board.prisma`:
   - `Board`: `id, workspaceId, name ("1–100 chars"), visibility enum PRIVATE|WORKSPACE, mode enum KANBAN|SCRUM default KANBAN, version BigInt default 0, nextCardNumber Int default 1, createdById, updatedById, archivedAt?, archivedById?, createdAt, updatedAt`.
   - `BoardMember`: PK (`boardId`,`userId`), `role enum ADMIN|MEMBER|VIEWER`.
   - `Column`: `id, boardId, name ("1–60"), position String, category enum TODO|IN_PROGRESS|DONE, createdById, updatedById, archivedAt?, archivedById?, createdAt, updatedAt`.
   - `Label`: `id, boardId, name ("0–40"), color (one of 12 palette tokens)`.
-- [ ] T080 [P] [US3] Create `apps/api/prisma/schema/card.prisma` with the P1 core of `Card`:
+- [x] T080 [P] [US3] Create `apps/api/prisma/schema/card.prisma` with the P1 core of `Card`:
   - Fields: `id, boardId, number Int, columnId String? , position String, title ("1–200 chars"), description Json?, descriptionText String default "", priority enum NONE|LOW|MEDIUM|HIGH|URGENT default NONE, startDate?, dueDate?, completedAt?, createdById, updatedById, archivedAt?, archivedById?, createdAt, updatedAt`.
   - Unique (`boardId`,`number`).
   - Index (`columnId`,`position`).
   - Index (`boardId`,`dueDate`).
-- [ ] T081 [P] [US3] Create `apps/api/prisma/schema/activity.prisma`:
+- [x] T081 [P] [US3] Create `apps/api/prisma/schema/activity.prisma`:
   - `ActivityEvent` (immutable): `id, boardId, cardId?, actorId?, type String, data Json, boardVersion BigInt, createdAt`, with indexes (`boardId`,`createdAt`) and (`cardId`,`createdAt`).
   - `OutboxEvent`: `id BigInt autoincrement, boardId?, userId?, topic, payload Json, boardVersion BigInt?, createdAt, dispatchedAt?`, with indexes (`boardId`,`boardVersion`) and a partial index on `dispatchedAt IS NULL` via raw SQL in the migration.
   - `ProcessedMutation`: `clientMutationId uuid PK, userId, response Json, createdAt`.
   - Run migration `boards_cards_activity`.
-- [ ] T082 [P] [US3] Create Zod schemas in `packages/shared/src/schemas/board.ts`:
+- [x] T082 [P] [US3] Create Zod schemas in `packages/shared/src/schemas/board.ts`:
   - `createBoardSchema` `{name 1–100, visibility: PRIVATE|WORKSPACE default PRIVATE, template: 'default'|'blank' default 'default'}`
   - `updateBoardSchema`
   - `createColumnSchema` `{name 1–60, afterColumnId?}`
   - `updateColumnSchema` `{name?, position?, category?}`
   - `boardMemberSchema`
   - Snapshot response types `BoardSnapshot` `{board, columns, labels, members, cards: CardSummary[], boardVersion}`
-- [ ] T083 [P] [US3] Create Zod schemas in `packages/shared/src/schemas/card.ts`:
+- [x] T083 [P] [US3] Create Zod schemas in `packages/shared/src/schemas/card.ts`:
   - `createCardSchema` `{title 1–200 trimmed, afterCardId?}`
   - `moveCardSchema` `{toColumnId: uuid, afterCardId?: uuid, beforeCardId?: uuid, toSwimlaneId?: uuid}`
   - `CardSummary` type (id, number, title, columnId, position, priority, dueDate, assigneeIds, labelIds, checklistProgress, commentCount, attachmentCount, isBlocked)
-- [ ] T084 [US3] Implement `BoardTxService` in `apps/api/src/modules/boards/board-tx.service.ts` (research B6). `run(boardId, actorId, clientMutationId|null, fn(tx) => {result, activity[], events[]})`:
+- [x] T084 [US3] Implement `BoardTxService` in `apps/api/src/modules/boards/board-tx.service.ts` (research B6). `run(boardId, actorId, clientMutationId|null, fn(tx) => {result, activity[], events[]})`:
   - Opens `prisma.$transaction`.
   - If `clientMutationId` already exists in `ProcessedMutation`, returns the stored response.
   - Otherwise runs `fn`, then `UPDATE Board SET version = version + 1 RETURNING version`.
@@ -406,51 +406,51 @@ integration tests only where a rule is easy to get wrong.
   - `fn` MUST return at least one `ActivityEvent`; otherwise `run()` throws `Error('mutation without activity')` (Constitution: auditability).
   - `run()` sets `updatedById = actorId` on the touched Board, Column or Card.
   - Stores `ProcessedMutation`, and returns `{result, boardVersion}`.
-- [ ] T085 [US3] Implement `BoardAccessResolver` and `CardAccessResolver` in `apps/api/src/modules/boards/board-access.resolver.ts`. Register the resources `board`, `column`, `card` and `label`; each resolves to its board, then applies `effectiveBoardRole` from `packages/shared`. Return null (404) for non-members of private boards. Cache per request.
-- [ ] T086 [US3] Implement `BoardsService` and `BoardsController` in `apps/api/src/modules/boards/`:
+- [x] T085 [US3] Implement `BoardAccessResolver` and `CardAccessResolver` in `apps/api/src/modules/boards/board-access.resolver.ts`. Register the resources `board`, `column`, `card` and `label`; each resolves to its board, then applies `effectiveBoardRole` from `packages/shared`. Return null (404) for non-members of private boards. Cache per request.
+- [x] T086 [US3] Implement `BoardsService` and `BoardsController` in `apps/api/src/modules/boards/`:
   - `GET/POST /workspaces/:wid/boards`: lists only accessible boards; create adds the default columns and inserts `BoardMember(creatorId, ADMIN)` in the same transaction.
   - `GET /boards/:bid`: snapshot with non-archived columns and cards ordered by `position`.
   - `PATCH /boards/:bid`.
   - `POST /boards/:bid/archive`, `POST /boards/:bid/restore`.
   - `DELETE /boards/:bid`: requires `{confirm}` equal to the board name.
   - `GET /boards/:bid/archive-items`.
-- [ ] T087 [P] [US3] Implement `BoardMembersController` in `apps/api/src/modules/boards/board-members.controller.ts`: `GET/PUT/DELETE /boards/:bid/members[/:uid]`. Validate that the user is a workspace member and that the board role does not exceed the ceiling in the "Role ceiling" table of `contracts/permissions.md` (FR-014): OWNER/ADMIN → ADMIN, MEMBER → ADMIN, VIEWER → VIEWER.
-- [ ] T088 [US3] Implement `ColumnsService` and `ColumnsController` in `apps/api/src/modules/columns/`, all through `BoardTxService` and emitting `column.*` events:
+- [x] T087 [P] [US3] Implement `BoardMembersController` in `apps/api/src/modules/boards/board-members.controller.ts`: `GET/PUT/DELETE /boards/:bid/members[/:uid]`. Validate that the user is a workspace member and that the board role does not exceed the ceiling in the "Role ceiling" table of `contracts/permissions.md` (FR-014): OWNER/ADMIN → ADMIN, MEMBER → ADMIN, VIEWER → VIEWER.
+- [x] T088 [US3] Implement `ColumnsService` and `ColumnsController` in `apps/api/src/modules/columns/`, all through `BoardTxService` and emitting `column.*` events:
   - `POST /boards/:bid/columns`: position via `positionBetween`.
   - `PATCH /columns/:cid`: rename, reorder, category.
   - `POST /columns/:cid/archive`: archives the column and its cards in one transaction.
   - `POST /columns/:cid/restore`.
-- [ ] T089 [US3] Implement `CardsService` and `CardsController` (core) in `apps/api/src/modules/cards/`:
+- [x] T089 [US3] Implement `CardsService` and `CardsController` (core) in `apps/api/src/modules/cards/`:
   - `POST /columns/:cid/cards`: number = `nextCardNumber++`, position at the end or after `afterCardId`.
   - `GET /cards/:id`.
   - `PATCH /cards/:id`: title only for now.
   - `POST /cards/:id/archive`, `POST /cards/:id/restore`.
   - `DELETE /cards/:id`: only when archived; otherwise 409.
   - All through `BoardTxService`, emitting `card.created/updated/archived/restored/deleted`.
-- [ ] T090 [US3] Implement `CardMoveService` and `POST /cards/:id/move` in `apps/api/src/modules/cards/card-move.service.ts`:
+- [x] T090 [US3] Implement `CardMoveService` and `POST /cards/:id/move` in `apps/api/src/modules/cards/card-move.service.ts`:
   - Lock the card row with `SELECT … FOR UPDATE` and validate the target column is on the same board and not archived (archived → 409 per the spec edge case).
   - Compute `position = positionBetween(before, after)`, breaking ties by card id.
   - Set `completedAt` when the target category is DONE, and clear it otherwise.
   - Emit `card.moved` with `{cardId, fromColumnId, toColumnId, position}`, and return `{position, boardVersion}`.
   - Schedule a `maintenance` rebalance job when `needsRebalance` is true.
-- [ ] T091 [P] [US3] Implement the column rebalance processor `apps/api/src/modules/cards/rebalance.processor.ts`. It rewrites the positions of every card in the column with `rebalance(count)` through `BoardTxService` and emits a single `column.rebalanced` event with the new positions.
-- [ ] T092 [P] [US3] Create the web board API hooks in `apps/web/src/features/board/api.ts`:
+- [x] T091 [P] [US3] Implement the column rebalance processor `apps/api/src/modules/cards/rebalance.processor.ts`. It rewrites the positions of every card in the column with `rebalance(count)` through `BoardTxService` and emits a single `column.rebalanced` event with the new positions.
+- [x] T092 [P] [US3] Create the web board API hooks in `apps/web/src/features/board/api.ts`:
   - `useBoards(wid)`, `useBoard(bid)` (snapshot query key `['board', bid]`).
   - Create, update, archive and delete for boards, columns and cards.
   - `useMoveCard`: an optimistic update of the snapshot cache, rolled back with an error toast on failure; it sends a `clientMutationId`.
-- [ ] T093 [P] [US3] Build the board list and create-board dialog in `apps/web/src/routes/_app/w/$workspaceSlug/index.tsx` and `apps/web/src/features/board/create-board-dialog.tsx`, with a name, visibility and default/blank template.
-- [ ] T094 [US3] Build the board page `apps/web/src/routes/_app/b/$boardId/index.tsx` and `apps/web/src/features/board/board-view.tsx`:
+- [x] T093 [P] [US3] Build the board list and create-board dialog in `apps/web/src/routes/_app/w/$workspaceSlug/index.tsx` and `apps/web/src/features/board/create-board-dialog.tsx`, with a name, visibility and default/blank template.
+- [x] T094 [US3] Build the board page `apps/web/src/routes/_app/b/$boardId/index.tsx` and `apps/web/src/features/board/board-view.tsx`:
   - Horizontal scrolling columns.
   - `@dnd-kit/core` + `@dnd-kit/sortable` with pointer and keyboard sensors for both columns and cards.
   - Screen-reader announcements from i18n strings.
   - Each column virtualized with `@tanstack/react-virtual` (SC-003).
-- [ ] T095 [P] [US3] Build the column components in `apps/web/src/features/board/column.tsx` and `column-menu.tsx`: header with inline rename, menu items (Rename, Set category, Archive with confirm), and an "Add card" inline composer at the bottom.
-- [ ] T096 [P] [US3] Build the card tile in `apps/web/src/features/board/card-tile.tsx` showing title, number, priority badge, and placeholder slots for labels, assignees, due date and checklist progress (filled by US4). It is focusable, opens the card on Enter, and starts a keyboard drag on Space.
-- [ ] T097 [P] [US3] Build the "Move to…" dialog `apps/web/src/features/board/move-to-dialog.tsx` (column select + position select, top or bottom or after a card), reachable from the card context menu. It satisfies the constitution's accessibility rule.
-- [ ] T098 [P] [US3] Build the board header and settings in `apps/web/src/features/board/board-header.tsx` and `board-settings-dialog.tsx`: rename, visibility toggle, board members management, archive and delete board. Controls are hidden by permission.
-- [ ] T099 [P] [US3] Build the archive panel `apps/web/src/features/board/archive-sheet.tsx`, listing archived columns and cards with restore and (Admin) permanent delete with confirm.
-- [ ] T100 [US3] Create the demo seed `apps/api/prisma/seed/demo.ts` (script `db:seed`): the user `demo@kora.local` / `demo-password-123` (verified), workspace "Demo", a board with the default columns and 8 cards.
-- [ ] T101 [P] [US3] E2E test `e2e/board-dnd.spec.ts`:
+- [x] T095 [P] [US3] Build the column components in `apps/web/src/features/board/column.tsx` and `column-menu.tsx`: header with inline rename, menu items (Rename, Set category, Archive with confirm), and an "Add card" inline composer at the bottom.
+- [x] T096 [P] [US3] Build the card tile in `apps/web/src/features/board/card-tile.tsx` showing title, number, priority badge, and placeholder slots for labels, assignees, due date and checklist progress (filled by US4). It is focusable, opens the card on Enter, and starts a keyboard drag on Space.
+- [x] T097 [P] [US3] Build the "Move to…" dialog `apps/web/src/features/board/move-to-dialog.tsx` (column select + position select, top or bottom or after a card), reachable from the card context menu. It satisfies the constitution's accessibility rule.
+- [x] T098 [P] [US3] Build the board header and settings in `apps/web/src/features/board/board-header.tsx` and `board-settings-dialog.tsx`: rename, visibility toggle, board members management, archive and delete board. Controls are hidden by permission.
+- [x] T099 [P] [US3] Build the archive panel `apps/web/src/features/board/archive-sheet.tsx`, listing archived columns and cards with restore and (Admin) permanent delete with confirm.
+- [x] T100 [US3] Create the demo seed `apps/api/prisma/seed/demo.ts` (script `db:seed`): the user `demo@kora.local` / `demo-password-123` (verified), workspace "Demo", a board with the default columns and 8 cards.
+- [x] T101 [P] [US3] E2E test `e2e/board-dnd.spec.ts`:
   - Create a board and add 5 cards.
   - Mouse-drag a card from To Do to In Progress, reload, and check the position persists.
   - Keyboard move (Tab, Space, ArrowRight, Space), reload, and check it persists.
