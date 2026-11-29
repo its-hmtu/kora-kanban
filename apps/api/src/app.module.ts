@@ -18,6 +18,8 @@ import { RedisModule } from './infra/redis/redis.module';
 import { KoraThrottlerModule } from './infra/throttler/throttler.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BoardsModule } from './modules/boards/boards.module';
+import { CardsModule } from './modules/cards/cards.module';
+import { ColumnsModule } from './modules/columns/columns.module';
 import { HealthModule } from './modules/health/health.module';
 import { TestResetModule } from './modules/health/test-reset.module';
 import { UsersModule } from './modules/users/users.module';
@@ -57,6 +59,8 @@ const TEST_ONLY_MODULES = process.env.NODE_ENV === 'test' ? [TestResetModule] : 
     UsersModule,
     WorkspacesModule,
     BoardsModule,
+    ColumnsModule,
+    CardsModule,
     ...TEST_ONLY_MODULES,
   ],
   providers: [

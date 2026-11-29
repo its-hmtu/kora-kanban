@@ -18,7 +18,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { CLOCK, type Clock } from '../auth/session.service';
 import {
-  byPosition,
+  POSITION_ORDER,
   toArchivedCardDto,
   toArchivedColumnDto,
   toBoardDto,
@@ -156,15 +156,15 @@ export class BoardsService {
         const board = await tx.board.findUnique({ where: { id: boardId } });
         if (!board) throw notFound();
         const live = { boardId, archivedAt: null };
-        const columns = await tx.column.findMany({ where: live });
-        const cards = await tx.card.findMany({ where: live });
+        const columns = await tx.column.findMany({ where: live, orderBy: POSITION_ORDER });
+        const cards = await tx.card.findMany({ where: live, orderBy: POSITION_ORDER });
         const labels = await tx.label.findMany({ where: { boardId } });
         return {
           board: toBoardDto(board),
-          columns: columns.sort(byPosition).map(toColumnDto),
+          columns: columns.map(toColumnDto),
           labels: labels.map(toLabelDto).sort((a, b) => a.name.localeCompare(b.name)),
           members: await this.members.list(boardId, tx),
-          cards: cards.sort(byPosition).map(toCardSummary),
+          cards: cards.map(toCardSummary),
           boardVersion: board.version.toString(),
         };
       },

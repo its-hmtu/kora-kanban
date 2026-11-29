@@ -5,12 +5,20 @@ import { uuid } from './common';
 export const CARD_PRIORITIES = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const;
 export type CardPriority = (typeof CARD_PRIORITIES)[number];
 
+const cardTitle = z.string().trim().min(1).max(CARD_TITLE_MAX);
+
 /** `POST /columns/:cid/cards`: appended at the end of the column unless `afterCardId` is given. */
 export const createCardSchema = z.object({
-  title: z.string().trim().min(1).max(CARD_TITLE_MAX),
+  title: cardTitle,
   afterCardId: uuid.optional(),
 });
 export type CreateCardInput = z.infer<typeof createCardSchema>;
+
+/** `PATCH /cards/:id`: the title only for now; later stories add the other fields. */
+export const updateCardSchema = z
+  .strictObject({ title: cardTitle.optional() })
+  .refine((value) => Object.keys(value).length > 0, { message: 'Nothing to update' });
+export type UpdateCardInput = z.infer<typeof updateCardSchema>;
 
 /** `POST /cards/:id/move`: the server computes the position between the given neighbours. */
 export const moveCardSchema = z.object({
@@ -42,4 +50,17 @@ export interface CardSummary {
   commentCount: number;
   attachmentCount: number;
   isBlocked: boolean;
+}
+
+/** `GET /cards/:id` (core fields; checklists, attachments and watchers arrive in later stories). */
+export interface CardDetail extends CardSummary {
+  boardId: string;
+  /** ProseMirror JSON. */
+  description: unknown;
+  /** ISO timestamps. */
+  startDate: string | null;
+  completedAt: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

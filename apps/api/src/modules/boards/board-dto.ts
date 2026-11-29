@@ -2,6 +2,7 @@ import type {
   ArchivedCardDto,
   ArchivedColumnDto,
   BoardDto,
+  CardDetail,
   CardSummary,
   ColumnDto,
   LabelDto,
@@ -65,12 +66,25 @@ export const toArchivedCardDto = (card: Card & { archivedAt: Date }): ArchivedCa
   archivedAt: card.archivedAt.toISOString(),
 });
 
+export const toCardDetail = (card: Card): CardDetail => ({
+  ...toCardSummary(card),
+  boardId: card.boardId,
+  description: card.description,
+  startDate: card.startDate?.toISOString() ?? null,
+  completedAt: card.completedAt?.toISOString() ?? null,
+  archivedAt: card.archivedAt?.toISOString() ?? null,
+  createdAt: card.createdAt.toISOString(),
+  updatedAt: card.updatedAt.toISOString(),
+});
+
 /**
- * Fractional-index keys compare by code unit (research B5), not by the database collation, which
- * orders mixed-case keys differently. Ties (never expected) fall back to the id.
+ * SQL order of columns and cards: fractional-index keys compare by code unit (research B5), which
+ * the position columns' binary collation ("C") gives. Ties (never expected) fall back to the id.
  */
-export const byPosition = <T extends { id: string; position: string }>(a: T, b: T) =>
-  a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1;
+export const POSITION_ORDER: [{ position: 'asc' }, { id: 'asc' }] = [
+  { position: 'asc' },
+  { id: 'asc' },
+];
 
 /**
  * The response of a board mutation: the stored status (so a replay answers the same way) and the

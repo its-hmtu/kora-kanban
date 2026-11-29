@@ -163,6 +163,28 @@ describe('board, column, label and card tables (T079-T081)', () => {
     expect(await prisma.client.board.count()).toBe(0);
   });
 
+  it('orders mixed-case fractional-index positions by code unit in SQL', async () => {
+    // Keys use the digits 0-9A-Za-z: "Zz" < "a0" < "aZ" < "az" by code unit, which a linguistic
+    // collation (case-insensitive first pass) would order differently.
+    const keys = ['az', 'Zz', 'aZ', 'a0'];
+    const board = await createBoard();
+    for (const position of keys) await createColumn(board.id, { position });
+    const column = await createColumn(board.id, { position: 'b0' });
+    for (const position of keys) await createCard(column.id, { position });
+    const sorted = ['Zz', 'a0', 'aZ', 'az'];
+
+    const columns = await prisma.client.column.findMany({
+      where: { boardId: board.id, position: { lt: 'b0' } },
+      orderBy: { position: 'asc' },
+    });
+    const cards = await prisma.client.card.findMany({
+      where: { columnId: column.id },
+      orderBy: { position: 'asc' },
+    });
+    expect(columns.map((c) => c.position)).toEqual(sorted);
+    expect(cards.map((c) => c.position)).toEqual(sorted);
+  });
+
   it('refuses to delete a column that still has cards (columns are archived, not deleted)', async () => {
     const column = await createColumn((await createBoard()).id);
     await createCard(column.id);

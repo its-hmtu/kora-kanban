@@ -323,10 +323,14 @@ describe('BoardTxService', () => {
     const board = await createBoard();
     const prisma = await getPrisma();
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     const held = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`SELECT 1 FROM "Board" WHERE "id" = ${board.id}::uuid FOR UPDATE`;
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
     });
+    await isLocked;
     let ran = false;
     const pending = tx.run(board.id, actor.id, null, async () => {
       ran = true;
@@ -383,10 +387,14 @@ describe('BoardTxService', () => {
     const board = await createBoard();
     const prisma = await getPrisma();
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     const held = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`SELECT 1 FROM "Board" WHERE "id" = ${board.id}::uuid FOR UPDATE`;
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
     });
+    await isLocked;
     const order: string[] = [];
     const pending = tx.run(
       board.id,
