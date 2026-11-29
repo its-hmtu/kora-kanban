@@ -77,7 +77,7 @@ describe('members page: permission matrix', () => {
     const olga = await row('u-owner');
     expect(olga.queryByLabelText('Role for Olga')).not.toBeInTheDocument();
     expect(olga.queryByRole('button', { name: 'Remove Olga' })).not.toBeInTheDocument();
-    expect(olga).toBeTruthy();
+    expect(olga.getByText('Owner')).toBeInTheDocument();
     const mia = await row('u-member');
     const options = within(screen.getByLabelText('Role for Mia')).getAllByRole('option');
     expect(options.map((o) => o.textContent)).toEqual(['Admin', 'Member', 'Viewer']);
@@ -144,6 +144,36 @@ describe('members page: actions', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
     await waitFor(() => expect(callsTo(fetchMock, 'DELETE', `/members/${SELF}`)).toHaveLength(1));
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+  });
+
+  it('never renders the not-found view while leaving the current workspace', async () => {
+    const { router, workspaces } = setup('MEMBER', (path, init) => {
+      if (path === `/workspaces/id-acme/members/${SELF}` && init.method === 'DELETE') {
+        workspaces.length = 0;
+        return { status: 204 };
+      }
+      return undefined;
+    });
+    let sawNotFound = false;
+    const observer = new MutationObserver((records) => {
+      for (const node of records.flatMap((r) => [...r.addedNodes])) {
+        const el = node as Element;
+        if (el.matches?.('[data-testid="workspace-not-found"]')) sawNotFound = true;
+        if (el.querySelector?.('[data-testid="workspace-not-found"]')) sawNotFound = true;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const navigate = router.navigate.bind(router);
+    router.navigate = (async (options: Parameters<typeof navigate>[0]) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return navigate(options);
+    }) as typeof router.navigate;
+    fireEvent.click((await row(SELF)).getByRole('button', { name: 'Leave workspace' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    await screen.findByTestId('index-page');
+    observer.disconnect();
+    expect(sawNotFound).toBe(false);
   });
 
   it('shows LAST_OWNER when the last Owner tries to leave', async () => {

@@ -102,6 +102,25 @@ describe('invite page', () => {
     expect(router.state.location.search).toEqual({ next: '/invite/T' });
   });
 
+  it('offers a retry instead of "invalid" when the preview fails for another reason', async () => {
+    let fail = true;
+    stubApi((path) => {
+      if (path === '/invitations/T') {
+        return fail ? apiError(500, 'INTERNAL') : { status: 200, body: PREVIEW };
+      }
+      if (path === '/me') return apiError(401, 'UNAUTHENTICATED');
+      return undefined;
+    });
+    renderAt('/invite/T');
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    );
+    expect(screen.queryByTestId('invite-invalid')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('invite-page')).toBeInTheDocument();
+  }, 10_000);
+
   it('shows an invalid-or-expired view for an unknown token', async () => {
     serve({ signedIn: true, preview: apiError(404, 'NOT_FOUND') });
     renderAt('/invite/T');

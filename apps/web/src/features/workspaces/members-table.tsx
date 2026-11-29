@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { useMe } from '@/features/auth/api';
-import { useMembers, useRemoveMember, useUpdateMemberRole } from './api';
+import { useLeaveWorkspace, useMembers, useRemoveMember, useUpdateMemberRole } from './api';
 import { memberFailure } from './form-errors';
 
 const ROLES: WorkspaceRole[] = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'];
@@ -205,7 +205,7 @@ function LeaveButton({
   const { t } = useTranslation('workspace');
   const navigate = useNavigate();
   const { data: me } = useMe();
-  const remove = useRemoveMember(workspace.id);
+  const leave = useLeaveWorkspace(workspace.id, me?.user.id ?? '', () => navigate({ to: '/' }));
   return (
     <ConfirmAction
       trigger={t('members.leave.button')}
@@ -214,12 +214,11 @@ function LeaveButton({
       confirm={t('members.leave.confirm')}
       working={t('members.leave.working')}
       cancel={t('members.leave.cancel')}
-      pending={remove.isPending}
+      pending={leave.isPending}
       onConfirm={async () => {
         onError(null);
         try {
-          await remove.mutateAsync(me!.user.id);
-          await navigate({ to: '/' });
+          await leave.mutateAsync();
         } catch (err) {
           onError(memberFailure(err, t));
         }

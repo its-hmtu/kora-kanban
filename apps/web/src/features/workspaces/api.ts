@@ -125,7 +125,32 @@ export function useUpdateMemberRole(wid: string) {
   });
 }
 
-/** Removing yourself is "leave", which also changes the profile's workspace list. */
+/** Lets the slug layout tell "leaving from here" apart from "not a member". */
+export const leaveWorkspaceMutationKey = ['workspace', 'leave'] as const;
+
+/**
+ * Leaving removes the caller's own membership. Like `useDeleteWorkspace`, the profile is updated
+ * in place and `onLeft` runs while the mutation is still pending, so the layout (which keeps
+ * showing the workspace until the mutation settles) never flashes a not-found view.
+ */
+export function useLeaveWorkspace(wid: string, userId: string, onLeft?: () => unknown) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: leaveWorkspaceMutationKey,
+    meta: INLINE,
+    mutationFn: () => apiFetch<void>(`/workspaces/${wid}/members/${userId}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: workspaceKey(wid) });
+      queryClient.setQueryData<Me>(meQueryKey, (me) =>
+        me ? { ...me, workspaces: me.workspaces.filter((w) => w.id !== wid) } : me,
+      );
+      queryClient.removeQueries({ queryKey: workspacesKey });
+      await onLeft?.();
+    },
+  });
+}
+
+/** Removing a member other than yourself (leaving is `useLeaveWorkspace`). */
 export function useRemoveMember(wid: string) {
   const queryClient = useQueryClient();
   return useMutation({

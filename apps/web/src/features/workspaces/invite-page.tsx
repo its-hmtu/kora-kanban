@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useLogout, useMe, useResendVerification } from '@/features/auth/api';
 import { AuthCard } from '@/features/auth/components/auth-card';
 import { FormAlert } from '@/features/auth/components/form-alert';
+import { failureMessage } from '@/features/auth/form-errors';
 import { ApiError } from '@/lib/api-client';
 import { useAcceptInvitation, useInvitationPreview } from './api';
 import { workspaceFailure } from './form-errors';
@@ -30,6 +31,16 @@ export function InvitePage({ token }: { token: string }) {
 
   if (preview.isPending) {
     return <p className="text-muted-foreground text-sm">{t('invitePage.loading')}</p>;
+  }
+  if (preview.error && !(preview.error instanceof ApiError && preview.error.status === 404)) {
+    return (
+      <div className="space-y-3">
+        <FormAlert message={failureMessage(preview.error, t)} />
+        <Button variant="outline" onClick={() => void preview.refetch()}>
+          {t('invitePage.retry')}
+        </Button>
+      </div>
+    );
   }
   if (!preview.data) {
     return (

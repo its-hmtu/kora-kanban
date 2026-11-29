@@ -129,6 +129,7 @@
     "resent": "Verification email sent.",
     "mismatch": "This invite is for a different email address. Sign in with the address it was sent to.",
     "switch": "Switch account",
-    "loading": "Loading invite..."
+    "loading": "Loading invite...",
+    "retry": "Retry"
   }
 }
