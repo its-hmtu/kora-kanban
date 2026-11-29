@@ -19,7 +19,8 @@
   },
   "home": {
     "boardsPlaceholder": "Boards will appear here.",
-    "settings": "Workspace settings"
+    "settings": "Workspace settings",
+    "members": "Members"
   },
   "notFound": {
     "title": "Workspace not found",
@@ -52,7 +53,7 @@
     "required": "Enter a name.",
     "tooLong": "That name is too long.",
     "lastOwner": "A workspace must keep at least one Owner.",
-    "conflict": "This person is already a member or has a pending invite.",
+    "conflict": "This person is already a member.",
     "invalidEmail": "Enter a valid email address."
   },
   "roles": {
@@ -84,7 +85,10 @@
       "confirm": "Leave",
       "working": "Leaving...",
       "cancel": "Cancel"
-    }
+    },
+    "loading": "Loading members...",
+    "loadFailed": "Could not load the members.",
+    "retry": "Retry"
   },
   "invite": {
     "open": "Invite people",
@@ -101,7 +105,12 @@
     "sent": "Invitation sent to {{email}}.",
     "copied": "Invite link copied.",
     "copyFailed": "The link was created but could not be copied. Copy it manually: {{url}}",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "unverified": "Verify your email to send email invites.",
+    "resend": "Resend verification email",
+    "resending": "Sending...",
+    "resent": "Verification email sent.",
+    "throttled": "You have sent too many email invites. Try again later, or share an invite link."
   },
   "pending": {
     "title": "Pending invites",
@@ -130,6 +139,8 @@
     "mismatch": "This invite is for a different email address. Sign in with the address it was sent to.",
     "switch": "Switch account",
     "loading": "Loading invite...",
-    "retry": "Retry"
+    "retry": "Retry",
+    "alreadyMember": "You're already a member of {{workspace}} as {{role}}.",
+    "open": "Go to workspace"
   }
 }

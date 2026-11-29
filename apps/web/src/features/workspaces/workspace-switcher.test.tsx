@@ -55,6 +55,15 @@ describe('workspace switcher', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('closes the create dialog with Cancel', async () => {
+    serveWorkspaces([workspace('Acme')]);
+    renderAt('/w/acme');
+    fireEvent.click(await (await sidebar()).findByRole('button', { name: 'Create workspace' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('rejects an empty name without calling the API', async () => {
     const { fetchMock } = serveWorkspaces([workspace('Acme')]);
     renderAt('/w/acme');

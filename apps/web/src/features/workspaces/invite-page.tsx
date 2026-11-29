@@ -1,3 +1,4 @@
+import type { AcceptInvitationResult } from '@kora/shared';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +29,8 @@ export function InvitePage({ token }: { token: string }) {
   const logout = useLogout();
   const resend = useResendVerification();
   const [error, setError] = useState<unknown>(null);
+  /** Set when the caller turned out to be a member already (their role is kept). */
+  const [already, setAlready] = useState<AcceptInvitationResult | null>(null);
 
   if (preview.isPending) {
     return <p className="text-muted-foreground text-sm">{t('invitePage.loading')}</p>;
@@ -55,11 +58,15 @@ export function InvitePage({ token }: { token: string }) {
   const next = `/invite/${token}`;
   const refusal = refusalOf(error);
 
+  const open = (slug: string) =>
+    navigate({ to: '/w/$workspaceSlug', params: { workspaceSlug: slug } });
+
   const join = async () => {
     setError(null);
     try {
       const joined = await accept.mutateAsync(token);
-      await navigate({ to: '/w/$workspaceSlug', params: { workspaceSlug: joined.slug } });
+      if (joined.alreadyMember) setAlready(joined);
+      else await open(joined.workspace.slug);
     } catch (err) {
       setError(err);
     }
@@ -77,7 +84,19 @@ export function InvitePage({ token }: { token: string }) {
       testId="invite-page"
     >
       <p className="text-sm">{t('invitePage.role', { role: t(`roles.${role}`) })}</p>
-      {me.isPending ? null : me.data ? (
+      {me.isPending ? null : already ? (
+        <div className="space-y-3">
+          <p role="status" className="text-sm">
+            {t('invitePage.alreadyMember', {
+              workspace: already.workspace.name,
+              role: t(`roles.${already.role}`),
+            })}
+          </p>
+          <Button className="w-full" onClick={() => void open(already.workspace.slug)}>
+            {t('invitePage.open')}
+          </Button>
+        </div>
+      ) : me.data ? (
         <div className="space-y-3">
           {refusal === 'EMAIL_NOT_VERIFIED' ? (
             <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
@@ -89,7 +108,7 @@ export function InvitePage({ token }: { token: string }) {
                   variant="outline"
                   size="sm"
                   disabled={resend.isPending}
-                  onClick={() => resend.mutate()}
+                  onClick={() => resend.mutate({ next })}
                 >
                   {resend.isPending ? t('invitePage.resending') : t('invitePage.resend')}
                 </Button>

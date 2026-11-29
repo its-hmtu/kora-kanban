@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiError, renderAt, resetAuthTestState, stubApi } from '../auth/test-helpers';
+import { apiError, lastBody, renderAt, resetAuthTestState, stubApi } from '../auth/test-helpers';
 import type { Reply } from '../auth/test-helpers';
 import { callsTo, ME, workspace } from './test-helpers';
 
@@ -21,7 +21,12 @@ function serve(opts: { signedIn: boolean; preview?: Reply; accept?: Reply; verif
       return opts.preview ?? { status: 200, body: PREVIEW };
     }
     if (path === '/invitations/T/accept') {
-      return opts.accept ?? { status: 200, body: { workspace: workspace('Acme', 'MEMBER') } };
+      return (
+        opts.accept ?? {
+          status: 200,
+          body: { workspace: workspace('Acme', 'MEMBER'), alreadyMember: false, role: 'MEMBER' },
+        }
+      );
     }
     if (path === '/me') {
       if (!opts.signedIn) return apiError(401, 'UNAUTHENTICATED');
@@ -84,6 +89,27 @@ describe('invite page', () => {
       expect(callsTo(fetchMock, 'POST', '/auth/verify-email/resend')).toHaveLength(1),
     );
     expect(await screen.findByText('Verification email sent.')).toBeInTheDocument();
+    // The emailed link brings the user back to this invite once verified.
+    expect(lastBody(fetchMock)).toEqual({ next: '/invite/T' });
+  });
+
+  it('tells an existing member they keep their role, and opens the workspace on request', async () => {
+    serve({
+      signedIn: true,
+      accept: {
+        status: 200,
+        body: { workspace: workspace('Acme', 'VIEWER'), alreadyMember: true, role: 'VIEWER' },
+      },
+    });
+    const router = renderAt('/invite/T');
+    fireEvent.click(await screen.findByRole('button', { name: 'Join Acme' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "You're already a member of Acme as Viewer.",
+    );
+    expect(router.state.location.pathname).toBe('/invite/T');
+    expect(screen.queryByRole('button', { name: 'Join Acme' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to workspace' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/acme'));
   });
 
   it('explains an email mismatch and offers to switch account', async () => {

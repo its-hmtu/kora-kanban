@@ -33,9 +33,15 @@ export function memberFailure(err: unknown, t: TFunction): string {
     : workspaceFailure(err, t);
 }
 
-/** Message for a failed invite creation; a duplicate has its own text. */
+/** Message for a failed invite creation; a duplicate and the email invite limit have their own. */
 export function inviteFailure(err: unknown, t: TFunction): string {
-  return isConflict(err, ErrorCode.CONFLICT)
-    ? t('workspace:errors.conflict')
-    : workspaceFailure(err, t);
+  if (isConflict(err, ErrorCode.CONFLICT)) return t('workspace:errors.conflict');
+  if (err instanceof ApiError && err.status === 429) return t('workspace:invite.throttled');
+  return workspaceFailure(err, t);
+}
+
+/** True for the 403 refusing an email invite from an inviter whose own email is unverified. */
+export function isInviterUnverified(err: unknown): boolean {
+  const reason = (err as { details?: { reason?: unknown } } | null)?.details?.reason;
+  return err instanceof ApiError && err.status === 403 && reason === 'EMAIL_NOT_VERIFIED';
 }

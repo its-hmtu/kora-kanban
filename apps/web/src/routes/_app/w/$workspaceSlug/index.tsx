@@ -1,4 +1,3 @@
-import { hasWorkspacePermission } from '@kora/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { useCurrentWorkspace } from '@/features/workspaces/workspace-context';
@@ -15,15 +14,23 @@ function WorkspaceHome() {
     <div data-testid="workspace-home" className="space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">{workspace.name}</h1>
       <p className="text-muted-foreground text-sm">{t('home.boardsPlaceholder')}</p>
-      {hasWorkspacePermission(workspace.role, 'workspace.rename') ? (
+      {/* Every member: the member list (and Leave) and the settings, read-only without rename. */}
+      <nav className="flex gap-4 text-sm">
+        <Link
+          to="/w/$workspaceSlug/settings/members"
+          params={{ workspaceSlug: workspace.slug }}
+          className="underline"
+        >
+          {t('home.members')}
+        </Link>
         <Link
           to="/w/$workspaceSlug/settings"
           params={{ workspaceSlug: workspace.slug }}
-          className="text-sm underline"
+          className="underline"
         >
           {t('home.settings')}
         </Link>
-      ) : null}
+      </nav>
     </div>
   );
 }

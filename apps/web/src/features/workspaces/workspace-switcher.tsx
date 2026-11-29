@@ -74,6 +74,14 @@ export function CreateWorkspaceDialog({ children }: { children: ReactNode }) {
             error={errors.name ? nameError(t, errors.name.type) : undefined}
           />
           <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={create.isPending}
+              onClick={() => onOpenChange(false)}
+            >
+              {t('create.cancel')}
+            </Button>
             <Button type="submit" disabled={create.isPending}>
               {create.isPending ? t('create.submitting') : t('create.submit')}
             </Button>

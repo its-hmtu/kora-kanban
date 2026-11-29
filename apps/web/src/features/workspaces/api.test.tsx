@@ -201,8 +201,9 @@ describe('workspace mutations', () => {
     expect(client.getQueryState(['workspace', WID, 'invitations'])?.isInvalidated).toBe(true);
   });
 
-  it('accept resolves the WorkspaceSummary and refreshes the profile and workspace list', async () => {
-    stub({ 'POST /invitations/tok/accept': () => json({ workspace: summary }) });
+  it('accept resolves the result (workspace, alreadyMember, role) and refreshes the profile and workspace list', async () => {
+    const reply = { workspace: summary, alreadyMember: false, role: summary.role };
+    stub({ 'POST /invitations/tok/accept': () => json(reply) });
     client.setQueryData(meQueryKey, me);
     client.setQueryData(['workspaces'], []);
     const { result } = renderHook(() => useAcceptInvitation(), { wrapper });
@@ -210,7 +211,7 @@ describe('workspace mutations', () => {
     await act(async () => {
       out = await result.current.mutateAsync('tok');
     });
-    expect(out).toEqual(summary);
+    expect(out).toEqual(reply);
     expect(client.getQueryState(meQueryKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(['workspaces'])?.isInvalidated).toBe(true);
   });

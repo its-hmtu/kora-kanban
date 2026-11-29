@@ -3,6 +3,7 @@ import type {
   ForgotInput,
   LoginInput,
   RegisterInput,
+  ResendVerificationInput,
   ResetInput,
   UpdateMeInput,
   VerifyEmailInput,
@@ -87,11 +88,15 @@ export function useVerifyEmail() {
   });
 }
 
-/** Emails a fresh verification link to the signed-in, unverified user. */
+/**
+ * Emails a fresh verification link to the signed-in, unverified user; `next` (a same-origin path)
+ * is where the verify page continues to afterwards.
+ */
 export function useResendVerification() {
   return useMutation({
     meta: INLINE,
-    mutationFn: () => apiFetch<void>('/auth/verify-email/resend', { method: 'POST' }),
+    mutationFn: (input?: ResendVerificationInput) =>
+      apiFetch<void>('/auth/verify-email/resend', { method: 'POST', body: input }),
   });
 }
 

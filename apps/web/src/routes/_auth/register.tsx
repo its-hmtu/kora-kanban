@@ -36,7 +36,8 @@ function RegisterPage() {
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      await registerUser.mutateAsync(values);
+      // `next` also goes into the verify-email link, so verifying returns there (e.g. an invite).
+      await registerUser.mutateAsync(next && next !== '/' ? { ...values, next } : values);
       // Registering signs the user in.
       router.history.push(safeNext(next));
     } catch (err) {

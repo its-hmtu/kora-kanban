@@ -100,6 +100,30 @@ describe('members page: permission matrix', () => {
   );
 });
 
+describe('members page: loading and errors', () => {
+  it('shows a loading state, then the members', async () => {
+    setup('VIEWER');
+    expect(await screen.findByText('Loading members...')).toBeInTheDocument();
+    await row('u-member');
+    expect(screen.queryByText('Loading members...')).not.toBeInTheDocument();
+  });
+
+  it('shows an error (not an empty table) when the list fails, e.g. after being removed', async () => {
+    let fail = true;
+    const { fetchMock } = setup('MEMBER', (path, init) =>
+      fail && path === '/workspaces/id-acme/members' && (init.method ?? 'GET') === 'GET'
+        ? apiError(404, 'NOT_FOUND')
+        : undefined,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the members.');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await row('u-member');
+    expect(callsTo(fetchMock, 'GET', '/members')).toHaveLength(2);
+  });
+});
+
 describe('members page: actions', () => {
   it('changes a role', async () => {
     const { fetchMock } = setup('ADMIN', (path, init) =>
@@ -234,8 +258,55 @@ describe('members page: invitations', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'This person is already a member or has a pending invite.',
+      'This person is already a member.',
     );
+  });
+
+  it('asks an unverified inviter to verify before sending email invites, with a resend', async () => {
+    const { fetchMock } = setup('OWNER', (path, init) =>
+      path === '/workspaces/id-acme/invitations' && init.method === 'POST'
+        ? apiError(403, 'FORBIDDEN', { reason: 'EMAIL_NOT_VERIFIED' })
+        : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite people' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Email'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Verify your email to send email invites.',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resend verification email' }));
+    await waitFor(() =>
+      expect(callsTo(fetchMock, 'POST', '/auth/verify-email/resend')).toHaveLength(1),
+    );
+    expect(await within(dialog).findByText('Verification email sent.')).toBeInTheDocument();
+  });
+
+  it('shows the email invite rate limit inline', async () => {
+    setup('OWNER', (path, init) =>
+      path === '/workspaces/id-acme/invitations' && init.method === 'POST'
+        ? apiError(429, 'RATE_LIMITED')
+        : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite people' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Email'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'You have sent too many email invites. Try again later, or share an invite link.',
+    );
+  });
+
+  it('closes the invite dialog with Cancel', async () => {
+    setup('OWNER');
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite people' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('copies a link invite to the clipboard', async () => {

@@ -1,4 +1,5 @@
 import type {
+  AcceptInvitationResult,
   CreateInvitationInput,
   CreateWorkspaceInput,
   DeleteWorkspaceInput,
@@ -196,17 +197,16 @@ export function useRevokeInvitation(wid: string) {
   });
 }
 
-/** Takes the invitation token; resolves the joined workspace. The caller navigates to it. */
+/**
+ * Takes the invitation token; resolves the workspace and whether the caller was already a member
+ * (who keeps their role). The caller navigates to it.
+ */
 export function useAcceptInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: INLINE,
-    mutationFn: async (token: string) =>
-      (
-        await apiFetch<{ workspace: WorkspaceSummary }>(`/invitations/${token}/accept`, {
-          method: 'POST',
-        })
-      ).workspace,
+    mutationFn: (token: string) =>
+      apiFetch<AcceptInvitationResult>(`/invitations/${token}/accept`, { method: 'POST' }),
     onSuccess: () => refreshMemberships(queryClient),
   });
 }

@@ -19,9 +19,10 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useResendVerification } from '@/features/auth/api';
 import { SelectField } from '@/features/settings/native-select';
 import { useCreateInvitation } from './api';
-import { inviteFailure } from './form-errors';
+import { inviteFailure, isInviterUnverified } from './form-errors';
 
 type Mode = 'email' | 'link';
 
@@ -34,6 +35,9 @@ export function InviteDialog({ workspace }: { workspace: WorkspaceSummary }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'ADMIN' | 'MEMBER' | 'VIEWER'>('MEMBER');
   const [error, setError] = useState<string | null>(null);
+  // An email invite needs the inviter's own email verified; offer the verification email inline.
+  const [unverified, setUnverified] = useState(false);
+  const resend = useResendVerification();
   const canInviteAdmin = hasWorkspacePermission(workspace.role, 'workspace.members.inviteAdmin');
 
   const reset = () => {
@@ -41,11 +45,13 @@ export function InviteDialog({ workspace }: { workspace: WorkspaceSummary }) {
     setEmail('');
     setRole('MEMBER');
     setError(null);
+    setUnverified(false);
   };
 
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
     setError(null);
+    setUnverified(false);
     const parsed = createInvitationSchema.safeParse(mode === 'email' ? { email, role } : { role });
     if (!parsed.success) {
       setError(t('errors.invalidEmail'));
@@ -68,7 +74,8 @@ export function InviteDialog({ workspace }: { workspace: WorkspaceSummary }) {
       setOpen(false);
       reset();
     } catch (err) {
-      setError(inviteFailure(err, t));
+      if (isInviterUnverified(err)) setUnverified(true);
+      else setError(inviteFailure(err, t));
     }
   };
 
@@ -139,7 +146,36 @@ export function InviteDialog({ workspace }: { workspace: WorkspaceSummary }) {
               {error}
             </p>
           ) : null}
+          {unverified ? (
+            <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
+              <p>{t('invite.unverified')}</p>
+              {resend.isSuccess ? (
+                <p role="status">{t('invite.resent')}</p>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={resend.isPending}
+                  onClick={() => resend.mutate()}
+                >
+                  {resend.isPending ? t('invite.resending') : t('invite.resend')}
+                </Button>
+              )}
+            </div>
+          ) : null}
           <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={create.isPending}
+              onClick={() => {
+                setOpen(false);
+                reset();
+              }}
+            >
+              {t('invite.cancel')}
+            </Button>
             <Button type="submit" disabled={create.isPending}>
               {mode === 'email'
                 ? create.isPending

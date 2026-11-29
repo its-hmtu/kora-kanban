@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiError, lastBody, renderAt, resetAuthTestState } from '../auth/test-helpers';
-import { callsTo, serveWorkspaces, workspace } from './test-helpers';
+import { callsTo, ME, serveWorkspaces, workspace } from './test-helpers';
 
 beforeEach(resetAuthTestState);
 afterEach(() => vi.unstubAllGlobals());
@@ -32,6 +32,56 @@ describe('workspace home', () => {
     const home = await screen.findByTestId('workspace-home');
     expect(within(home).getByRole('heading', { name: 'Acme' })).toBeInTheDocument();
     expect(home).toHaveTextContent('Boards will appear here.');
+  });
+
+  it.each(['OWNER', 'VIEWER'] as const)(
+    'links every member (%s) to Members and Settings',
+    async (role) => {
+      serveWorkspaces([workspace('Acme', role)]);
+      renderAt('/w/acme');
+      const home = await screen.findByTestId('workspace-home');
+      expect(within(home).getByRole('link', { name: 'Members' })).toHaveAttribute(
+        'href',
+        '/w/acme/settings/members',
+      );
+      expect(within(home).getByRole('link', { name: 'Workspace settings' })).toHaveAttribute(
+        'href',
+        '/w/acme/settings',
+      );
+    },
+  );
+
+  it('lets a Viewer reach the members page from home and leave', async () => {
+    const { fetchMock } = serveWorkspaces([workspace('Acme', 'VIEWER')], (path, init) => {
+      if (path === '/workspaces/id-acme/members' && (init.method ?? 'GET') === 'GET') {
+        return {
+          status: 200,
+          body: [
+            {
+              userId: ME.user.id,
+              name: 'Ada',
+              email: 'ada@example.com',
+              avatarUrl: null,
+              role: 'VIEWER',
+              joinedAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        };
+      }
+      if (path === `/workspaces/id-acme/members/${ME.user.id}` && init.method === 'DELETE') {
+        return { status: 204 };
+      }
+      return undefined;
+    });
+    const router = renderAt('/w/acme');
+    fireEvent.click(await screen.findByRole('link', { name: 'Members' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/w/acme/settings/members'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave workspace' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    await waitFor(() =>
+      expect(callsTo(fetchMock, 'DELETE', `/members/${ME.user.id}`)).toHaveLength(1),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
   });
 
   it('shows a not-found view for an unknown slug', async () => {

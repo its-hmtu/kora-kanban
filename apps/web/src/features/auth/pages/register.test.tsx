@@ -59,6 +59,21 @@ describe('register page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/invite/T'));
   });
 
+  it('sends a safe next target to the API, so the verify link returns there too', async () => {
+    const fetchMock = stubApi((path) =>
+      path === '/auth/register' ? created : { status: 200, body: me },
+    );
+    renderAt('/register?next=%2Finvite%2FT');
+    await fill();
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/auth/register')),
+      ).toHaveLength(1),
+    );
+    const [, init] = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/auth/register'))!;
+    expect(JSON.parse(String(init?.body))).toMatchObject({ next: '/invite/T' });
+  });
+
   it('ignores an unsafe next target', async () => {
     stubApi((path) => (path === '/auth/register' ? created : { status: 200, body: me }));
     const router = renderAt('/register?next=%2F%2Fevil.example');

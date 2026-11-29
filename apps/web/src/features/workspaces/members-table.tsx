@@ -62,61 +62,109 @@ export function MembersTable({ workspace }: { workspace: WorkspaceSummary }) {
           {error}
         </p>
       ) : null}
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-muted-foreground border-b text-left">
-            <th className="py-2 font-medium">{t('members.name')}</th>
-            <th className="py-2 font-medium">{t('members.role')}</th>
-            <th className="py-2">
-              <span className="sr-only">{t('members.actions')}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {(members.data ?? []).map((m) => (
-            <tr key={m.userId} data-testid={`member-${m.userId}`} className="border-b">
-              <td className="py-2">
-                <div className="font-medium">
-                  {m.name}
-                  {m.userId === selfId ? (
-                    <span className="text-muted-foreground"> {t('members.you')}</span>
-                  ) : null}
-                </div>
-                <div className="text-muted-foreground">{m.email}</div>
-              </td>
-              <td className="py-2">
-                {isManageable(m) ? (
-                  <select
-                    aria-label={t('members.roleFor', { name: m.name })}
-                    value={m.role}
-                    disabled={changeRole.isPending}
-                    onChange={(event) =>
-                      void onRoleChange(m.userId, event.target.value as WorkspaceRole)
-                    }
-                    className="border-input h-8 rounded-md border bg-transparent px-2 text-sm"
-                  >
-                    {roleOptions.map((role) => (
-                      <option key={role} value={role}>
-                        {t(`roles.${role}`)}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  t(`roles.${m.role}`)
-                )}
-              </td>
-              <td className="py-2 text-right">
-                {m.userId === selfId ? (
-                  <LeaveButton workspace={workspace} onError={setError} />
-                ) : isManageable(m) ? (
-                  <RemoveButton wid={workspace.id} member={m} onError={setError} />
-                ) : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {members.isPending ? (
+        <p className="text-muted-foreground text-sm">{t('members.loading')}</p>
+      ) : members.isError ? (
+        // Never a silently empty table: e.g. a member removed meanwhile gets a 404 here.
+        <div className="space-y-2">
+          <p role="alert" className="text-destructive text-sm">
+            {t('members.loadFailed')}
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void members.refetch()}>
+            {t('members.retry')}
+          </Button>
+        </div>
+      ) : (
+        <MembersRows
+          workspace={workspace}
+          members={members.data}
+          selfId={selfId}
+          isManageable={isManageable}
+          roleOptions={roleOptions}
+          rolePending={changeRole.isPending}
+          onRoleChange={(userId, role) => void onRoleChange(userId, role)}
+          onError={setError}
+        />
+      )}
     </section>
+  );
+}
+
+interface MembersRowsProps {
+  workspace: WorkspaceSummary;
+  members: WorkspaceMemberDto[];
+  selfId: string | undefined;
+  isManageable: (m: WorkspaceMemberDto) => boolean;
+  roleOptions: WorkspaceRole[];
+  rolePending: boolean;
+  onRoleChange: (userId: string, role: WorkspaceRole) => void;
+  onError: (message: string | null) => void;
+}
+
+function MembersRows({
+  workspace,
+  members,
+  selfId,
+  isManageable,
+  roleOptions,
+  rolePending,
+  onRoleChange,
+  onError,
+}: MembersRowsProps) {
+  const { t } = useTranslation('workspace');
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="text-muted-foreground border-b text-left">
+          <th className="py-2 font-medium">{t('members.name')}</th>
+          <th className="py-2 font-medium">{t('members.role')}</th>
+          <th className="py-2">
+            <span className="sr-only">{t('members.actions')}</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {members.map((m) => (
+          <tr key={m.userId} data-testid={`member-${m.userId}`} className="border-b">
+            <td className="py-2">
+              <div className="font-medium">
+                {m.name}
+                {m.userId === selfId ? (
+                  <span className="text-muted-foreground"> {t('members.you')}</span>
+                ) : null}
+              </div>
+              <div className="text-muted-foreground">{m.email}</div>
+            </td>
+            <td className="py-2">
+              {isManageable(m) ? (
+                <select
+                  aria-label={t('members.roleFor', { name: m.name })}
+                  value={m.role}
+                  disabled={rolePending}
+                  onChange={(event) => onRoleChange(m.userId, event.target.value as WorkspaceRole)}
+                  className="border-input h-8 rounded-md border bg-transparent px-2 text-sm"
+                >
+                  {roleOptions.map((role) => (
+                    <option key={role} value={role}>
+                      {t(`roles.${role}`)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                t(`roles.${m.role}`)
+              )}
+            </td>
+            <td className="py-2 text-right">
+              {m.userId === selfId ? (
+                <LeaveButton workspace={workspace} onError={onError} />
+              ) : isManageable(m) ? (
+                <RemoveButton wid={workspace.id} member={m} onError={onError} />
+              ) : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

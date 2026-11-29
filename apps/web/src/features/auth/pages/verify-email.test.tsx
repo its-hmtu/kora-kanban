@@ -19,6 +19,24 @@ describe('verify-email page', () => {
     expect(JSON.parse(String(verifyCalls(fetchMock)[0]?.[1]?.body))).toEqual({ token: 'abc' });
   });
 
+  it('continues to a safe next target (back to an invite), never elsewhere', async () => {
+    stubApi();
+    renderAt('/verify-email?token=abc&next=%2Finvite%2FT');
+    expect(await screen.findByRole('link', { name: 'Continue to Kora' })).toHaveAttribute(
+      'href',
+      '/invite/T',
+    );
+  });
+
+  it('ignores an unsafe next target', async () => {
+    stubApi();
+    renderAt('/verify-email?token=abc&next=%2F%2Fevil.example');
+    expect(await screen.findByRole('link', { name: 'Continue to Kora' })).toHaveAttribute(
+      'href',
+      '/',
+    );
+  });
+
   it('calls verify only once under StrictMode', async () => {
     const fetchMock = stubApi();
     const { createAppRouter } = await import('@/router');
