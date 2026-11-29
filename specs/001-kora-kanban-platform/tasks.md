@@ -290,8 +290,8 @@ integration tests only where a rule is easy to get wrong.
 
 ### Tests for User Story 2 (Constitution IV) ⚠️
 
-- [ ] T062 [P] [US2] Permission tests in `apps/api/test/permissions/workspace.permissions.spec.ts`. Every row of the "Workspace permissions" table in `contracts/permissions.md` gets one allowed and one denied case for each role. A non-member gets 404 on `GET /workspaces/:wid` (SC-005).
-- [ ] T063 [P] [US2] Integration tests in `apps/api/test/integration/workspaces.spec.ts`:
+- [x] T062 [P] [US2] Permission tests in `apps/api/test/permissions/workspace.permissions.spec.ts`. Every row of the "Workspace permissions" table in `contracts/permissions.md` gets one allowed and one denied case for each role. A non-member gets 404 on `GET /workspaces/:wid` (SC-005).
+- [x] T063 [P] [US2] Integration tests in `apps/api/test/integration/workspaces.spec.ts`:
   - The creator becomes OWNER.
   - The last OWNER cannot leave or downgrade (409 `LAST_OWNER`).
   - An Admin cannot remove an Owner.
@@ -303,39 +303,39 @@ integration tests only where a rule is easy to get wrong.
 
 ### Implementation for User Story 2
 
-- [ ] T064 [P] [US2] Create `apps/api/prisma/schema/workspace.prisma`:
+- [x] T064 [P] [US2] Create `apps/api/prisma/schema/workspace.prisma`:
   - `Workspace`: `id, name ("1–80"), slug unique url-safe, createdById, createdAt, updatedAt`.
   - `WorkspaceMember`: PK (`workspaceId`,`userId`), `role enum OWNER|ADMIN|MEMBER|VIEWER`, `joinedAt`.
   - `Invitation`: `id, workspaceId, email? (null = link invite), role, tokenHash unique, invitedById, expiresAt (7 d), status enum PENDING|ACCEPTED|REVOKED|EXPIRED, acceptedById?`.
   - Run migration `workspaces`.
-- [ ] T065 [P] [US2] Create Zod schemas in `packages/shared/src/schemas/workspace.ts`: `createWorkspaceSchema` `{name 1–80}`, `updateWorkspaceSchema`, `updateMemberRoleSchema` `{role}`, `createInvitationSchema` `{email?: email, role: ADMIN|MEMBER|VIEWER}` (OWNER cannot be invited directly), and response types.
-- [ ] T066 [US2] Implement `WorkspaceAccessResolver` in `apps/api/src/modules/workspaces/workspace-access.resolver.ts`. It registers the `workspace` resource with `ResourceAccessRegistry` and returns `{workspaceRole}`, or null for non-members.
-- [ ] T067 [US2] Implement `WorkspacesService` and `WorkspacesController` in `apps/api/src/modules/workspaces/`:
+- [x] T065 [P] [US2] Create Zod schemas in `packages/shared/src/schemas/workspace.ts`: `createWorkspaceSchema` `{name 1–80}`, `updateWorkspaceSchema`, `updateMemberRoleSchema` `{role}`, `createInvitationSchema` `{email?: email, role: ADMIN|MEMBER|VIEWER}` (OWNER cannot be invited directly), and response types.
+- [x] T066 [US2] Implement `WorkspaceAccessResolver` in `apps/api/src/modules/workspaces/workspace-access.resolver.ts`. It registers the `workspace` resource with `ResourceAccessRegistry` and returns `{workspaceRole}`, or null for non-members.
+- [x] T067 [US2] Implement `WorkspacesService` and `WorkspacesController` in `apps/api/src/modules/workspaces/`:
   - `GET/POST /workspaces`: slug generated from the name with a uniqueness suffix.
   - `GET/PATCH/DELETE /workspaces/:wid`: DELETE is Owner-only and requires `{confirm: name}`.
   - Extend `GET /me` to include `workspaces: [{id,name,slug,role}]`.
-- [ ] T068 [US2] Implement `MembersService` and `MembersController` in `apps/api/src/modules/workspaces/members/`:
+- [x] T068 [US2] Implement `MembersService` and `MembersController` in `apps/api/src/modules/workspaces/members/`:
   - `GET /workspaces/:wid/members`.
   - `PATCH /workspaces/:wid/members/:uid`: Admins cannot touch Owners, and only an Owner can promote someone to Owner.
   - `DELETE /workspaces/:wid/members/:uid`.
   - Enforce the "≥ 1 OWNER per workspace" invariant (FR-016) inside a transaction with `SELECT … FOR UPDATE`.
   - Removing a member also deletes their `BoardMember` rows in the workspace and emits `WorkspaceAccessChangedEvent`, which is consumed in US5.
-- [ ] T069 [US2] Implement `InvitationsService` and `InvitationsController` in `apps/api/src/modules/workspaces/invitations/`:
+- [x] T069 [US2] Implement `InvitationsService` and `InvitationsController` in `apps/api/src/modules/workspaces/invitations/`:
   - `GET/POST /workspaces/:wid/invitations`.
   - `DELETE /workspaces/:wid/invitations/:iid` (revoke).
   - `GET /invitations/:token` (public preview: workspace name, inviter, role).
   - `POST /invitations/:token/accept`: an email invite requires the signed-in user's email to match.
   - Email invites go out with the template `apps/api/src/infra/mail/templates/invitation.tsx`.
   - A daily `maintenance` job marks `EXPIRED`.
-- [ ] T070 [US2] Add the sole-Owner check to `DELETE /me` in `apps/api/src/modules/users/users.service.ts`: reject with 409 `LAST_OWNER` and list the affected workspaces.
-- [ ] T071 [P] [US2] Create the web API hooks in `apps/web/src/features/workspaces/api.ts`: workspaces, members, invitations CRUD, `useAcceptInvitation`.
-- [ ] T072 [P] [US2] Build the sidebar workspace switcher and "Create workspace" dialog in `apps/web/src/features/workspaces/workspace-switcher.tsx`, and mount them in `apps/web/src/routes/_app.tsx`.
-- [ ] T073 [US2] Build the workspace settings members page `apps/web/src/routes/_app/w/$workspaceSlug/settings/members.tsx`:
+- [x] T070 [US2] Add the sole-Owner check to `DELETE /me` in `apps/api/src/modules/users/users.service.ts`: reject with 409 `LAST_OWNER` and list the affected workspaces.
+- [x] T071 [P] [US2] Create the web API hooks in `apps/web/src/features/workspaces/api.ts`: workspaces, members, invitations CRUD, `useAcceptInvitation`.
+- [x] T072 [P] [US2] Build the sidebar workspace switcher and "Create workspace" dialog in `apps/web/src/features/workspaces/workspace-switcher.tsx`, and mount them in `apps/web/src/routes/_app.tsx`.
+- [x] T073 [US2] Build the workspace settings members page `apps/web/src/routes/_app/w/$workspaceSlug/settings/members.tsx`:
   - Members table with a role select and remove action, hidden or disabled according to `packages/shared` permissions.
   - Invite dialog with an email + role mode and a "copy invite link" mode.
   - Pending invites list with revoke.
-- [ ] T074 [P] [US2] Build the invite acceptance route `apps/web/src/routes/invite/$token.tsx`. It shows the preview; unauthenticated visitors are sent to register or login with `next` and then come back to accept.
-- [ ] T075 [P] [US2] Build the workspace home `apps/web/src/routes/_app/w/$workspaceSlug/index.tsx`, a placeholder board list that US3 fills in, plus the general settings page (rename, delete for the Owner).
+- [x] T074 [P] [US2] Build the invite acceptance route `apps/web/src/routes/invite/$token.tsx`. It shows the preview; unauthenticated visitors are sent to register or login with `next` and then come back to accept.
+- [x] T075 [P] [US2] Build the workspace home `apps/web/src/routes/_app/w/$workspaceSlug/index.tsx`, a placeholder board list that US3 fills in, plus the general settings page (rename, delete for the Owner).
 
 **Checkpoint**: Quickstart step 3, up to the board-related checks, passes. T062 and T063 are green.
 
