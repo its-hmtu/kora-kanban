@@ -83,9 +83,9 @@ export class BoardsService {
    * Creates the board with the creator as its ADMIN (and, for `template: 'default'`, To Do /
    * In Progress / Done) in one BoardTxService transaction: version 1, one `board.created`.
    *
-   * The permission guard checked "Create boards" before the transaction; inside it, the
-   * workspace row (`FOR KEY SHARE`), the creator's User row (`FOR KEY SHARE`) and their
-   * WorkspaceMember row (`FOR SHARE`) are locked in the global order (`member-locks.ts`) and the
+   * The permission guard checked "Create boards" before the transaction; inside it, after the
+   * creator's User row (`FOR KEY SHARE`, taken by BoardTxService), the workspace row
+   * (`FOR KEY SHARE`) and their WorkspaceMember row (`FOR SHARE`) are locked (`member-locks.ts`) and the
    * permission is checked again, so a concurrent removal, demotion or workspace deletion either
    * commits first (→ 404 / 403) or waits for the new board and its BoardMember row.
    */
@@ -135,7 +135,6 @@ export class BoardsService {
 
   private async lockCreator(tx: Prisma.TransactionClient, workspaceId: string, userId: string) {
     await tx.$queryRaw`SELECT 1 FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR KEY SHARE`;
-    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId}::uuid FOR KEY SHARE`;
     const [member] = await tx.$queryRaw<{ role: WorkspaceRole }[]>`
       SELECT "role"::text AS "role" FROM "WorkspaceMember"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
@@ -275,13 +274,9 @@ export class BoardsService {
    * must not delete the Board row) and without an ActivityEvent, which would be deleted with the
    * board (ledger ruling); the Board row is locked first like any board mutation. A
    * `board.deleted` outbox event (no FK, it outlives the board) at the next version tells viewers.
+   * Nothing is stored for a replay (no clientMutationId): a retried delete answers 404.
    */
-  async delete(
-    boardId: string,
-    actorId: string,
-    clientMutationId: string | null,
-    { confirm }: DeleteBoardInput,
-  ): Promise<void> {
+  async delete(boardId: string, actorId: string, { confirm }: DeleteBoardInput): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
       const [board] = await tx.$queryRaw<{ name: string; version: bigint }[]>`
         SELECT "name", "version" FROM "Board" WHERE "id" = ${boardId}::uuid FOR UPDATE`;
@@ -303,7 +298,7 @@ export class BoardsService {
             boardVersion: version.toString(),
             type: 'board.deleted',
             actorId,
-            clientMutationId,
+            clientMutationId: null,
             at: this.clock.now().toISOString(),
             payload: {},
           }) as Prisma.InputJsonValue,

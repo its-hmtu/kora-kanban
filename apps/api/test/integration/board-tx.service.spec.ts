@@ -340,6 +340,44 @@ describe('BoardTxService', () => {
     expect(ran).toBe(true);
   });
 
+  it("takes the actor's (and the extra users') User rows FOR KEY SHARE first, without a clientMutationId too", async () => {
+    const actor = await createUser();
+    const other = await createUser();
+    const board = await createBoard();
+    const prisma = await getPrisma();
+    for (const [locked, users] of [
+      [actor.id, undefined],
+      [other.id, [other.id]],
+    ] as const) {
+      let release!: () => void;
+      let ready!: () => void;
+      const isLocked = new Promise<void>((resolve) => (ready = resolve));
+      const held = prisma.client.$transaction(async (t) => {
+        await t.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${locked}::uuid FOR UPDATE`;
+        ready();
+        await new Promise<void>((resolve) => (release = resolve));
+      });
+      await isLocked;
+      const order: string[] = [];
+      const pending = tx.run(
+        board.id,
+        actor.id,
+        null,
+        async () => {
+          order.push('fn');
+          return { result: null, activity: [note()], events: [] };
+        },
+        { users, beforeBoardLock: async () => void order.push('before') },
+      );
+      await waitForLockWaiter(1, '%"User"%');
+      expect(order).toEqual([]);
+      release();
+      await held;
+      await pending;
+      expect(order).toEqual(['before', 'fn']);
+    }
+  });
+
   it('runs beforeBoardLock in the transaction before taking the board lock', async () => {
     const actor = await createUser();
     const board = await createBoard();

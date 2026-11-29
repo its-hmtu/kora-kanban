@@ -16,33 +16,38 @@ import type { Prisma } from '../../generated/prisma/client';
  *
  *   Workspace → Invitation → User → WorkspaceMember → Board → Column / Card rows
  *
- * Board mutations (`BoardTxService` in `modules/boards/board-tx.service.ts`) first claim their
- * clientMutationId (a ProcessedMutation insert, which only a duplicate of the same id waits on),
- * then lock their Board row `FOR UPDATE`, before `fn` touches any Column, Card or other board-owned row, so the
- * mutations of one board run one at a time; creating a board inserts the row (its FK takes the
- * Workspace `FOR KEY SHARE`, Workspace before Board). A workspace or board delete reaches the
- * board-owned rows only through the cascade, after the Board row. A board mutation takes no
- * explicit lock on Workspace, Invitation, User or WorkspaceMember rows; its inserts only take
- * `FOR KEY SHARE` on User rows through foreign keys (actorId, createdById, ...), which only a User
- * `FOR UPDATE` (`DELETE /me`) blocks. So a transaction holding a User row `FOR UPDATE` must never
- * wait for a Board row lock (BoardMember cleanup on account deletion: delete the rows without
- * locking their Board).
+ * Board mutations (`BoardTxService` in `modules/boards/board-tx.service.ts`) take, in order:
+ * 1. the clientMutationId claim (a ProcessedMutation insert, which only a duplicate of the same id
+ *    waits on; its FK takes the actor's User `FOR KEY SHARE`);
+ * 2. the actor's User row, plus any other users the mutation names (`options.users`), all
+ *    `FOR KEY SHARE` in one statement ordered by id, for every mutation with an actor (cmid or
+ *    not). Later FK inserts (activity actorId, createdById, ...) then never wait for a User row;
+ *    only a User `FOR UPDATE` (`DELETE /me`) blocks `FOR KEY SHARE`, and `DELETE /me` then goes
+ *    on to member rows (and BoardMember rows), so waiting for the User only after a member,
+ *    BoardMember or Board row would close a cycle;
+ * 3. `beforeBoardLock` (member rows), then the Board row `FOR UPDATE`, before `fn` touches any
+ *    Column, Card or other board-owned row, so the mutations of one board run one at a time.
+ * Board creation has no Board row to lock: after step 2 it takes the Workspace `FOR KEY SHARE`,
+ * so User comes before Workspace there. That inversion is harmless: `FOR KEY SHARE` on a User
+ * conflicts only with `DELETE /me`'s `FOR UPDATE`, and `DELETE /me` never locks a Workspace row;
+ * the OAuth takeover's `FOR NO KEY UPDATE` does not conflict with it.
+ * A workspace or board delete reaches the board-owned rows only through the cascade, after the
+ * Board row. So a transaction holding a User row `FOR UPDATE` must never wait for a Board row
+ * lock (BoardMember cleanup on account deletion: delete the rows without locking their Board).
  *
- * Board mutations that depend on a workspace membership take it in the global order:
- * - Board creation (`BoardsService.create`): workspace `FOR KEY SHARE` → creator's User
+ * Board mutations that depend on a workspace membership:
+ * - Board creation (`BoardsService.create`): creator's User `FOR KEY SHARE` (step 2) → workspace
  *   `FOR KEY SHARE` → creator's member row `FOR SHARE` → the Board insert.
- * - Board role assignment (`BoardMembersService.setRole`, through BoardTxService's
- *   `beforeBoardLock`): target's User `FOR KEY SHARE` → target's member row `FOR SHARE` → Board
- *   `FOR UPDATE` → the BoardMember upsert.
+ * - Board role assignment (`BoardMembersService.setRole`): actor's and target's Users
+ *   `FOR KEY SHARE` (step 2, one statement) → target's member row `FOR SHARE`
+ *   (`beforeBoardLock`) → Board `FOR UPDATE` → the BoardMember upsert.
  * So no board mutation waits for a member row while holding a Board row (workspace deletion and
  * the OAuth takeover hold member rows while their cascade deletes Boards).
  * - BoardMember cleanup (`deleteBoardMemberships`: member removal and leave, `DELETE /me`, OAuth
  *   takeover): after the member rows, the user's BoardMember rows `FOR UPDATE` ordered by board
  *   id, never their Board. A board mutation holding a Board may lock one of those rows (a role
- *   removal, a board delete's cascade); the only User row it then waits for is its actor's (the
- *   activity insert), so a role removal takes the actor's User `FOR KEY SHARE` before the Board
- *   (`BoardMembersService.remove`): the actor's own `DELETE /me` holds that row while it deletes
- *   their board roles.
+ *   removal, a board delete's cascade), but it already holds its User rows (step 2), so it waits
+ *   for no User or member row afterwards.
  *
  * Within a table, a statement that locks several rows takes them in key order, in a single
  * statement `ORDER BY` the key and `FOR UPDATE`/`FOR SHARE`: workspaces and invitations by

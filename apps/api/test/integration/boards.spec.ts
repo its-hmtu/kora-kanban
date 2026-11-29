@@ -170,6 +170,8 @@ describe('POST /workspaces/:wid/boards', () => {
   it('waits for a concurrent removal of the creator from the workspace, then creates nothing (404)', async () => {
     const { user, wid, agent } = await memberOf('MEMBER');
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     const removal = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`
         SELECT 1 FROM "WorkspaceMember"
@@ -177,8 +179,10 @@ describe('POST /workspaces/:wid/boards', () => {
       await t.workspaceMember.delete({
         where: { workspaceId_userId: { workspaceId: wid, userId: user.id } },
       });
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
     });
+    await isLocked;
     const pending = agent
       .post(`${API}/workspaces/${wid}/boards`)
       .send({ name: 'Late' })
@@ -454,7 +458,16 @@ describe('DELETE /boards/:bid', () => {
       },
     });
 
-    await agent.delete(`${API}/boards/${board.id}`).send({ confirm: 'Doomed' }).expect(204);
+    // A board delete stores no replay: X-Client-Mutation-Id is ignored, and a retry answers 404
+    // (the client treats that as done).
+    const cmid = randomUUID();
+    const del = () =>
+      agent
+        .delete(`${API}/boards/${board.id}`)
+        .set('X-Client-Mutation-Id', cmid)
+        .send({ confirm: 'Doomed' });
+    expect((await del()).status).toBe(204);
+    expect((await del()).status).toBe(404);
 
     expect(await prisma.client.board.count({ where: { id: board.id } })).toBe(0);
     expect(await prisma.client.column.count({ where: { boardId: board.id } })).toBe(0);
@@ -465,9 +478,9 @@ describe('DELETE /boards/:bid', () => {
     expect(await prisma.client.activityEvent.count({ where: { boardId: board.id } })).toBe(0);
     // Viewers still learn about it: the outbox (no FK) keeps a board.deleted event.
     const events = (await outboxOf(board.id)).map((e) => boardEventEnvelope.parse(e.payload));
-    expect(events.map((e) => [e.type, e.boardVersion, e.actorId, e.payload])).toEqual([
-      ['board.deleted', '5', user.id, {}],
-    ]);
+    expect(
+      events.map((e) => [e.type, e.boardVersion, e.actorId, e.clientMutationId, e.payload]),
+    ).toEqual([['board.deleted', '5', user.id, null, {}]]);
     expect((await agent.get(`${API}/boards/${board.id}`)).status).toBe(404);
   });
 

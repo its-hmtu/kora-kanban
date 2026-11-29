@@ -61,6 +61,11 @@ export interface BoardTxOptions {
    * claim and before the Board lock. What it reads under those locks stays valid for `fn`.
    */
   beforeBoardLock?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /**
+   * Other User rows the mutation depends on (e.g. a role's target): taken `FOR KEY SHARE`
+   * together with the actor's, in one statement ordered by id, before anything else is locked.
+   */
+  users?: readonly string[];
 }
 
 export interface BoardTxResult<T> {
@@ -104,8 +109,9 @@ const TX_LIMITS = { maxWait: 10_000, timeout: 15_000 } as const;
  *    Otherwise the transaction first claims the id (inserts the ProcessedMutation row): a
  *    concurrent duplicate blocks on that insert until the first commits, then rolls back and
  *    replays, so it never runs `fn` against the state the first one produced.
- * 2. The Board row is locked `FOR UPDATE` first (global lock order in `member-locks.ts`:
- *    Workspace → … → Board → Column/Card rows), so mutations of one board run one at a time.
+ * 2. The actor's User row (and `options.users`) `FOR KEY SHARE`, in id order, for every
+ *    mutation with an actor; then `beforeBoardLock`; then the Board row `FOR UPDATE` (global lock
+ *    order in `member-locks.ts`), so mutations of one board run one at a time.
  * 3. `fn(tx)` makes the change and describes it.
  * 4. `version = version + 1`, then the `ActivityEvent`s and the `OutboxEvent`s (topic
  *    `board.event`, payload = envelope) are written with that version, `updatedById` is set on
@@ -170,7 +176,8 @@ export class BoardTxService {
     }
     try {
       return await this.prisma.client.$transaction(
-        (tx) => this.apply(tx, actorId, clientMutationId, operation, status, body),
+        (tx) =>
+          this.apply(tx, actorId, clientMutationId, operation, status, options.users ?? [], body),
         TX_LIMITS,
       );
     } catch (err) {
@@ -187,6 +194,7 @@ export class BoardTxService {
     clientMutationId: string | null,
     operation: string,
     status: number,
+    users: readonly string[],
     body: (tx: Tx) => Promise<CreateOutcome<T>>,
   ): Promise<BoardTxResult<T>> {
     if (clientMutationId !== null && actorId !== null) {
@@ -196,6 +204,16 @@ export class BoardTxService {
         VALUES (${clientMutationId}::uuid, ${actorId}::uuid, '{}'::jsonb)
         ON CONFLICT ("clientMutationId") DO NOTHING`;
       if (claimed === 0) throw new DuplicateMutation();
+    }
+
+    // The User rows next, before any Workspace, member or Board lock: the activity insert takes
+    // the actor's `FOR KEY SHARE` through its FK anyway, and waiting for it only after locking a
+    // member or Board row would deadlock with that user's `DELETE /me` (User `FOR UPDATE` → member
+    // rows). One statement in id order, so two mutations never take the same users in two orders.
+    const userIds = [...new Set([...(actorId === null ? [] : [actorId]), ...users])];
+    if (userIds.length > 0) {
+      await tx.$queryRaw`
+        SELECT 1 FROM "User" WHERE "id" = ANY(${userIds}::uuid[]) ORDER BY "id" FOR KEY SHARE`;
     }
 
     const { boardId, result, activity, events, touched } = await body(tx);

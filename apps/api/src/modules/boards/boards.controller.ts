@@ -103,16 +103,20 @@ export class BoardsController {
     return respond(res, await this.boards.restore(bid, user.id, cmid));
   }
 
+  /**
+   * Not idempotent through `X-Client-Mutation-Id` (ignored here: nothing is stored once the board
+   * and its history are gone). A replayed or retried delete answers 404, which a client must
+   * treat as success.
+   */
   @RequirePermission('board.lifecycle', BOARD)
   @Delete('boards/:bid')
   @HttpCode(204)
   async delete(
     @Param('bid') bid: string,
     @CurrentUser() user: AuthUser,
-    @ClientMutationId() cmid: string | null,
     @ZodBody(deleteBoardSchema) body: DeleteBoardInput,
   ): Promise<void> {
-    await this.boards.delete(bid, user.id, cmid, body);
+    await this.boards.delete(bid, user.id, body);
   }
 
   @RequirePermission('board.view', BOARD)

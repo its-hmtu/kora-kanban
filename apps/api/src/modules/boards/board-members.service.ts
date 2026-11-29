@@ -96,8 +96,9 @@ export class BoardMembersService {
    * workspace role (contracts/permissions.md "Role ceiling"; a Viewer gets at most VIEWER, else
    * 422 `role: ROLE_ABOVE_CEILING`).
    *
-   * Lock order (`member-locks.ts`): the target's User row `FOR KEY SHARE` and their
-   * WorkspaceMember row `FOR SHARE` before the Board row, so a concurrent removal, role change or
+   * Lock order (`member-locks.ts`): the actor's and the target's User rows `FOR KEY SHARE` (one
+   * statement, by BoardTxService), then the target's WorkspaceMember row `FOR SHARE`
+   * (`beforeBoardLock`), then the Board row, so a concurrent removal, role change or
    * account deletion either commits first (and is seen) or waits for this insert, and then
    * deletes the new row with the membership.
    */
@@ -116,7 +117,6 @@ export class BoardMembersService {
     if (!board) throw notFound();
     let target: LockedTarget | null = null;
     const beforeBoardLock = async (tx: Prisma.TransactionClient) => {
-      await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${targetId}::uuid FOR KEY SHARE`;
       const [row] = await tx.$queryRaw<(LockedTarget & { deletedAt: Date | null })[]>`
         SELECT wm."role"::text AS "role", u."name", u."avatarUrl", u."deletedAt"
         FROM "WorkspaceMember" wm JOIN "User" u ON u."id" = wm."userId"
@@ -166,17 +166,13 @@ export class BoardMembersService {
           events: [{ type: 'member.changed', payload: { userId: targetId, role: dto.role } }],
         };
       },
-      { operation: 'boards.members.set', beforeBoardLock },
+      { operation: 'boards.members.set', users: [targetId], beforeBoardLock },
     );
   }
 
   /**
    * Deletes `targetId`'s BoardMember row (404 when there is none). The `member.changed` event
    * carries the role they keep without it (implicit access), or null when they lose the board.
-   *
-   * The actor's User row is taken `FOR KEY SHARE` before the Board (`beforeBoardLock`): the
-   * activity insert takes it anyway, and taking it only after deleting the row would deadlock with
-   * the actor's own `DELETE /me`, which holds that User row while it deletes their board roles.
    */
   async remove(
     boardId: string,
@@ -222,12 +218,7 @@ export class BoardMembersService {
           events: [{ type: 'member.changed', payload: { userId: targetId, role } }],
         };
       },
-      {
-        operation: 'boards.members.remove',
-        beforeBoardLock: async (tx) => {
-          await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${actorId}::uuid FOR KEY SHARE`;
-        },
-      },
+      { operation: 'boards.members.remove' },
     );
   }
 }

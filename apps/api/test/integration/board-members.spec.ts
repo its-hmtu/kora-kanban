@@ -3,6 +3,7 @@ import { boardEventEnvelope, ErrorCode, type BoardRole, type WorkspaceRole } fro
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaService } from '../../src/infra/prisma/prisma.service';
 import { deleteBoardMemberships } from '../../src/modules/boards/board-member-cleanup';
+import { WorkspacesService } from '../../src/modules/workspaces/workspaces.service';
 import { waitForLockWaiter } from '../setup/db-locks';
 import {
   addBoardMember,
@@ -16,9 +17,10 @@ import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../se
 const API = '/api/v1';
 
 let prisma: PrismaService;
+let workspaces: WorkspacesService;
 
 beforeAll(async () => {
-  await createTestApp();
+  workspaces = (await createTestApp()).get(WorkspacesService);
   prisma = await getPrisma();
 });
 beforeEach(resetDb);
@@ -186,10 +188,38 @@ describe('PUT /boards/:bid/members/:uid', () => {
     expect(await roleOf(board.id, target.id)).toBeNull();
   });
 
+  it("does not deadlock with the actor's DELETE /me when the target is a workspace Owner (no clientMutationId)", async () => {
+    const { wid, board, admin, agent } = await setup();
+    const owner = await workspaceUser(wid, 'OWNER');
+    let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
+    // DELETE /me's order: the User row FOR UPDATE, then every Owner row of the user's workspaces.
+    const deleteMe = prisma.client.$transaction(async (t) => {
+      await t.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${admin.id}::uuid FOR UPDATE`;
+      ready();
+      await new Promise<void>((resolve) => (release = resolve));
+      await workspaces.lockSoleOwnedWorkspaces(t, admin.id);
+    });
+    await isLocked;
+    const pending = agent
+      .put(`${API}/boards/${board.id}/members/${owner.id}`)
+      .send({ role: 'ADMIN' })
+      .then((r) => r);
+    await waitForLockWaiter(1, '%');
+    release();
+    await deleteMe;
+    const res = await pending;
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await roleOf(board.id, owner.id)).toBe('ADMIN');
+  });
+
   it('waits for a concurrent removal of the target from the workspace, then refuses (422)', async () => {
     const { wid, board, agent } = await setup();
     const target = await workspaceUser(wid, 'MEMBER');
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     const removal = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`
         SELECT 1 FROM "WorkspaceMember"
@@ -197,8 +227,10 @@ describe('PUT /boards/:bid/members/:uid', () => {
       await t.workspaceMember.delete({
         where: { workspaceId_userId: { workspaceId: wid, userId: target.id } },
       });
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
     });
+    await isLocked;
     const pending = agent
       .put(`${API}/boards/${board.id}/members/${target.id}`)
       .send({ role: 'MEMBER' })
@@ -215,6 +247,8 @@ describe('PUT /boards/:bid/members/:uid', () => {
     const { wid, board, agent } = await setup();
     const target = await workspaceUser(wid, 'MEMBER');
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     const demotion = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`
         SELECT 1 FROM "WorkspaceMember"
@@ -223,8 +257,10 @@ describe('PUT /boards/:bid/members/:uid', () => {
         where: { workspaceId_userId: { workspaceId: wid, userId: target.id } },
         data: { role: 'VIEWER' },
       });
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
     });
+    await isLocked;
     const pending = agent
       .put(`${API}/boards/${board.id}/members/${target.id}`)
       .send({ role: 'ADMIN' })
@@ -270,12 +306,16 @@ describe('DELETE /boards/:bid/members/:uid', () => {
   it('does not deadlock with the remover deleting their account at the same time', async () => {
     const { board, admin, agent } = await setup();
     let release!: () => void;
+    let ready!: () => void;
+    const isLocked = new Promise<void>((resolve) => (ready = resolve));
     // DELETE /me's order: the User row FOR UPDATE, then (after the member rows) the board roles.
     const deleteMe = prisma.client.$transaction(async (t) => {
       await t.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${admin.id}::uuid FOR UPDATE`;
+      ready();
       await new Promise<void>((resolve) => (release = resolve));
       await deleteBoardMemberships(t, admin.id);
     });
+    await isLocked;
     const pending = agent.delete(`${API}/boards/${board.id}/members/${admin.id}`).then((r) => r);
     await waitForLockWaiter(1, '%');
     release();
