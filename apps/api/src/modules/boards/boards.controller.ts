@@ -65,8 +65,8 @@ export class BoardsController {
 
   @RequirePermission('board.view', BOARD)
   @Get('boards/:bid')
-  snapshot(@Param('bid') bid: string): Promise<BoardSnapshot> {
-    return this.boards.snapshot(bid);
+  snapshot(@Param('bid') bid: string, @CurrentUser() user: AuthUser): Promise<BoardSnapshot> {
+    return this.boards.snapshot(bid, user.id);
   }
 
   @RequirePermission('board.settings', BOARD)

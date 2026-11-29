@@ -7,7 +7,9 @@ import {
   rebalance,
   type BoardArchiveItems,
   type BoardDto,
+  type BoardRole,
   type BoardSnapshot,
+  type BoardVisibility,
   type CreateBoardInput,
   type DeleteBoardInput,
   type UpdateBoardInput,
@@ -148,7 +150,7 @@ export class BoardsService {
    * Read in one REPEATABLE READ transaction, so the rows and `boardVersion` match: a client that
    * applies the events after that version misses no change and sees none twice.
    */
-  snapshot(boardId: string): Promise<BoardSnapshot> {
+  snapshot(boardId: string, userId: string): Promise<BoardSnapshot> {
     return this.prisma.client.$transaction(
       async (tx) => {
         // One query at a time: a transaction runs on one connection (no `include`, which Prisma
@@ -159,6 +161,7 @@ export class BoardsService {
         const columns = await tx.column.findMany({ where: live, orderBy: POSITION_ORDER });
         const cards = await tx.card.findMany({ where: live, orderBy: POSITION_ORDER });
         const labels = await tx.label.findMany({ where: { boardId } });
+        const myRole = await this.roleOf(tx, board, userId);
         return {
           board: toBoardDto(board),
           columns: columns.map(toColumnDto),
@@ -166,10 +169,39 @@ export class BoardsService {
           members: await this.members.list(boardId, tx),
           cards: cards.map(toCardSummary),
           boardVersion: board.version.toString(),
+          myRole,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+  }
+
+  /** The caller's effective role; the permission guard has already granted them access. */
+  private async roleOf(
+    tx: Prisma.TransactionClient,
+    {
+      id,
+      workspaceId,
+      visibility,
+    }: { id: string; workspaceId: string; visibility: BoardVisibility },
+    userId: string,
+  ): Promise<BoardRole> {
+    const workspaceMember = await tx.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { role: true },
+    });
+    const boardMember = await tx.boardMember.findUnique({
+      where: { boardId_userId: { boardId: id, userId } },
+      select: { role: true },
+    });
+    const role = effectiveBoardRole({
+      workspaceRole: workspaceMember?.role ?? null,
+      boardVisibility: visibility,
+      boardMemberRole: boardMember?.role ?? null,
+    });
+    // Access was revoked between the guard and this read.
+    if (!role) throw notFound();
+    return role;
   }
 
   /** Name and/or visibility; `board.updated` with the changed fields. */

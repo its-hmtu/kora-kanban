@@ -341,6 +341,23 @@ describe('GET /boards/:bid', () => {
     ]);
   });
 
+  it("includes the caller's effective role as myRole", async () => {
+    const { user, wid, agent } = await memberOf('MEMBER');
+    const board = await boardIn(wid, user.id, { visibility: 'WORKSPACE' });
+    const snapOf = async (a: typeof agent) =>
+      (await a.get(`${API}/boards/${board.id}`).expect(200)).body as BoardSnapshot;
+    expect((await snapOf(agent)).myRole).toBe('ADMIN');
+    // Implicit access through WORKSPACE visibility (not listed in `members`).
+    const implicit = await memberOf('MEMBER', wid);
+    expect((await snapOf(implicit.agent)).myRole).toBe('MEMBER');
+    // A workspace Viewer is capped at VIEWER even with an explicit board role.
+    const viewer = await memberOf('VIEWER', wid);
+    await addBoardMember(board.id, viewer.user.id, 'ADMIN');
+    expect((await snapOf(viewer.agent)).myRole).toBe('VIEWER');
+    const owner = await memberOf('OWNER', wid);
+    expect((await snapOf(owner.agent)).myRole).toBe('ADMIN');
+  });
+
   it('is 404 for a board the caller cannot access, and for a missing board', async () => {
     const { user, wid } = await memberOf('ADMIN');
     const board = await boardIn(wid, user.id);

@@ -112,6 +112,8 @@ export interface BoardSnapshot {
   cards: CardSummary[];
   /** bigint as a decimal string, e.g. `"1042"`. */
   boardVersion: string;
+  /** The caller's effective role on the board (controls which actions the UI offers). */
+  myRole: BoardRole;
 }
 
 /** A board mutation's response: the result plus the board version the change produced. */
