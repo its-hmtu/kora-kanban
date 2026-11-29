@@ -15,7 +15,8 @@ import type { Env } from '../../src/infra/config/env';
 import type { EmailJob } from '../../src/infra/mail/mail.types';
 import type { PrismaService } from '../../src/infra/prisma/prisma.service';
 import { CLOCK, type Clock } from '../../src/modules/auth/session.service';
-import { waitForLockWaiter } from '../setup/db-locks';
+import { invitationScanOrder, rewriteInvitation, waitForLockWaiter } from '../setup/db-locks';
+import { expireInvitations } from '../../src/modules/workspaces/invitations/expire-invitations';
 import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
@@ -949,5 +950,53 @@ describe('POST /workspaces/:wid/invitations (races)', () => {
     expect(
       (await prisma.client.user.findUniqueOrThrow({ where: { id: inviter.id } })).deletedAt,
     ).toBeInstanceOf(Date);
+  });
+});
+
+describe('expireInvitations (races)', () => {
+  it('does not deadlock with deleting the workspace of several expired invites', async () => {
+    const { inviter, ws } = await inviterSetup('ADMIN');
+    const owner = await createUser();
+    await addMember(ws.id, owner.id, 'OWNER');
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const created = await prisma.client.invitation.create({
+        data: {
+          workspaceId: ws.id,
+          role: 'MEMBER',
+          tokenHash: sha256(randomUUID()),
+          invitedById: inviter.id,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+      ids.push(created.id);
+    }
+    const [low, high] = ids.sort();
+    // A plain scan (the expiry's UPDATE) now meets `high` first; `ORDER BY "id"` takes `low` first.
+    await rewriteInvitation(low!);
+    expect(await invitationScanOrder(ws.id)).toEqual([high, low]);
+    const ownerAgent = await agentFor(owner);
+
+    let expired: Promise<number> | undefined;
+    let deletion: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // Parks the expiry on `high`...
+        await tx.$queryRaw`SELECT 1 FROM "Invitation" WHERE "id" = ${high}::uuid FOR UPDATE`;
+        expired = expireInvitations(prisma.client, new Date());
+        await waitForLockWaiter(1, '%Invitation%');
+        // ...while the deletion queues behind it: it must not hold `low` while the expiry needs it.
+        deletion = ownerAgent
+          .delete(`${API}/workspaces/${ws.id}`)
+          .send({ confirm: 'Acme' })
+          .then((r) => r);
+        await waitForLockWaiter(2, '%');
+      },
+      { timeout: 15_000 },
+    );
+
+    expect(await expired!).toBe(2);
+    expect((await deletion!).status).toBe(204);
+    expect(await prisma.client.invitation.count()).toBe(0);
   });
 });

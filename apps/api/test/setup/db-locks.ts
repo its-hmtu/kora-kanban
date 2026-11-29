@@ -15,3 +15,22 @@ export async function waitForLockWaiter(count = 1, pattern = '%WorkspaceMember%'
   }
   throw new Error(`fewer than ${count} statements ever waited for a lock`);
 }
+
+/**
+ * Writes a new version of the invitation row that lands after the rows written before it, both in
+ * the heap and in every index (its `tokenHash` changes, so it is not a HOT update): a sequential
+ * or index scan then meets it last, whatever its id. Its token no longer works.
+ */
+export async function rewriteInvitation(id: string): Promise<void> {
+  const prisma = await getPrisma();
+  await prisma.client.$executeRaw`
+    UPDATE "Invitation" SET "tokenHash" = "tokenHash" || '-moved' WHERE "id" = ${id}::uuid`;
+}
+
+/** The workspace's invitation ids in physical (sequential scan) order. */
+export async function invitationScanOrder(workspaceId: string): Promise<string[]> {
+  const prisma = await getPrisma();
+  const rows = await prisma.client.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Invitation" WHERE "workspaceId" = ${workspaceId}::uuid ORDER BY ctid`;
+  return rows.map((r) => r.id);
+}

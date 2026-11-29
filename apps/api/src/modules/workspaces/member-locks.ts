@@ -16,31 +16,43 @@ import type { Prisma } from '../../generated/prisma/client';
  *
  *   Workspace → Invitation → User → WorkspaceMember
  *
+ * Within a table, a statement that locks several rows takes them in key order, in a single
+ * statement `ORDER BY` the key and `FOR UPDATE`/`FOR SHARE`: workspaces and invitations by
+ * `"id"`, member rows by `("workspaceId", "userId")`. A plain multi-row UPDATE or DELETE locks in
+ * scan order, which follows the physical layout and can differ between two transactions, so it
+ * is only issued after the rows are locked in key order (or as the outer statement of such a
+ * lock, see `expireInvitations`).
+ *
  * - Joins (`InvitationsService.accept`): workspace `FOR KEY SHARE` → invite `FOR UPDATE` → the
  *   accepting user `FOR SHARE` (`lockUserForMembership`) → the inviter's member row `FOR SHARE`
  *   (an invite is only valid while its inviter may still issue it) → the membership insert.
  *   Workspace creation: user → insert. Invite creation: workspace → inviter user → inviter's
- *   member row, all shared; it may then revoke a same-address invite and so wait for an accept
- *   of it, which never waits for the creation (its locks on those rows are shared too).
+ *   member row, all shared; it may then revoke the single pending invite for the same address
+ *   (serialized per address) and so wait for an accept of it, which never waits for the creation
+ *   (its locks on those rows are shared too).
  * - `DELETE /me`: user `FOR UPDATE` → member rows (`lockSoleOwnedWorkspaces`). Member role
  *   changes, removals and leaves: member rows only (`withActive` reads users without locking).
  *   Neither ever waits on an Invitation (or a User) row while holding member rows, so an accept
  *   holding an invite and waiting for an inviter's member row always gets it once they commit.
- * - Workspace deletion: workspace `FOR UPDATE` → its invitations `FOR UPDATE` (ordered by id) →
- *   its member rows → the cascade. It never locks a User row.
- * - OAuth takeover (`removeAllWorkspaceAccess`): owned workspaces `FOR UPDATE` → user
- *   `FOR NO KEY UPDATE` → its PENDING invitations (revoked) → member rows. The invitations come
- *   after the user row (not before, as the global order would have it) so that no invite created
- *   meanwhile survives. This User → Invitation inversion is the only departure from the global
- *   order, so a cycle needs a transaction that holds an invitation the takeover revokes (one the
- *   squatter sent) and then waits for the squatter's user row. Workspace deletion never does (it
- *   locks no User row, and it takes the invitations before the member rows the takeover waits
- *   for); invite creation and `DELETE /me` take the user row before any invitation; an accept
- *   locks only its own user row. So the only remaining cycle is the squatter accepting an invite
- *   it sent itself during the takeover: the accept holds that invite and waits for the squatter's
- *   user row while the takeover holds the user row and waits for the invite; Postgres aborts one
- *   of the two (deadlock, a 500 for the accept or a failed OAuth login that can simply be
- *   retried). Accepted: only the attacker can trigger it, against itself.
+ * - Workspace deletion: workspace `FOR UPDATE` → its invitations `FOR UPDATE` (by id) → its
+ *   member rows (by user id) → the cascade. It never locks a User row.
+ * - Invitation expiry (`expireInvitations`): the expired PENDING invitations `FOR UPDATE` (by
+ *   id), then the update. It locks nothing else.
+ * - OAuth takeover (`removeAllWorkspaceAccess`): owned workspaces `FOR UPDATE` (by id) → user
+ *   `FOR NO KEY UPDATE` → its PENDING invitations `FOR UPDATE` (by id), then revoked → member
+ *   rows. The invitations come after the user row (not before, as the global order would have
+ *   it) so that no invite created meanwhile survives. This User → Invitation inversion is the
+ *   only departure from the global order, so a cycle needs a transaction that holds one of the
+ *   invitations the takeover revokes (one the squatter sent) and then waits for the squatter's
+ *   user row. Workspace deletion and expiry never lock a User row (and take invitations in the
+ *   same id order as the takeover); invite creation and `DELETE /me` take the user row before
+ *   any invitation; an accept locks only the accepting user's row (and the inviter's row only
+ *   `FOR KEY SHARE` through foreign keys, which the takeover's `FOR NO KEY UPDATE` does not block).
+ *   So the only remaining cycle is the squatter accepting an invite it sent itself during the
+ *   takeover: the accept holds that invite and waits for the squatter's user row while the
+ *   takeover holds the user row and waits for the invite; Postgres aborts one of the two
+ *   (deadlock, a 500 for the accept or a failed OAuth login that can simply be retried).
+ *   Accepted: only the attacker can trigger it, against itself.
  */
 export interface LockedMemberRow {
   workspaceId: string;

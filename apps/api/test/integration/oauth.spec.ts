@@ -20,7 +20,7 @@ import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
   WorkspaceAccessChangedEvent,
 } from '../../src/modules/workspaces/workspace-access-changed.event';
-import { waitForLockWaiter } from '../setup/db-locks';
+import { invitationScanOrder, rewriteInvitation, waitForLockWaiter } from '../setup/db-locks';
 import { addMember, createUser, createWorkspace } from '../setup/factories';
 import { agentFor, closeHarness, createTestApp, getPrisma, resetDb } from '../setup/test-app';
 
@@ -735,29 +735,38 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     expect(await prisma.client.workspace.findUnique({ where: { id: squat.id } })).toBeNull();
   });
 
-  it('does not deadlock with deleting a workspace where the squatter is a member with a pending invite', async () => {
+  it('does not deadlock with deleting a workspace where the squatter is a member with pending invites', async () => {
     const { squatter, squatterAgent } = await squatterSetup();
     const otherOwner = await createUser();
     const other = await createWorkspace({ createdById: otherOwner.id, name: 'Other' });
     await addMember(other.id, otherOwner.id, 'OWNER');
     await addMember(other.id, squatter.id, 'ADMIN');
-    const sent = await squatterAgent
-      .post(`${API}/workspaces/${other.id}/invitations`)
-      .send({ role: 'MEMBER' })
-      .expect(201);
-    const invite = (sent.body as { invitation: { id: string } }).invitation;
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const sent = await squatterAgent
+        .post(`${API}/workspaces/${other.id}/invitations`)
+        .send({ role: 'MEMBER' })
+        .expect(201);
+      ids.push((sent.body as { invitation: { id: string } }).invitation.id);
+    }
+    const [low, high] = ids.sort();
+    // Rewriting the lower-id invite puts its live tuple after the other one, so a plain scan (the
+    // revoke's UPDATE) meets `high` first while an `ORDER BY "id"` lock takes `low` first.
+    await rewriteInvitation(low!);
+    expect(await invitationScanOrder(other.id)).toEqual([high, low]);
     const ownerAgent = await agentFor(otherOwner);
 
     let takeover: Promise<{ res: Response }> | undefined;
     let deletion: Promise<Response> | undefined;
     await prisma.client.$transaction(
       async (tx) => {
-        // Holding the invite parks the takeover on revoking it (it already holds the user row)...
-        await tx.$queryRaw`SELECT 1 FROM "Invitation" WHERE "id" = ${invite.id}::uuid FOR UPDATE`;
+        // Holding `high` parks the takeover on revoking the invites (it already holds the user
+        // row)...
+        await tx.$queryRaw`SELECT 1 FROM "Invitation" WHERE "id" = ${high}::uuid FOR UPDATE`;
         takeover = signInWith('google', profile({ email: squatter.email }));
         await waitForLockWaiter(1, '%Invitation%');
-        // ...and the deletion queues behind it for the same invite: it must not hold the member
-        // rows the takeover goes on to lock once it has the invite.
+        // ...and the deletion queues behind it on the invites: it must hold neither an invite
+        // the takeover still needs nor the member rows the takeover goes on to lock.
         deletion = ownerAgent
           .delete(`${API}/workspaces/${other.id}`)
           .send({ confirm: 'Other' })

@@ -14,8 +14,10 @@ import { WorkspaceAccessChangedEvent } from './workspace-access-changed.event';
  *    that row before its member rows, and joins take it (`FOR KEY SHARE`) before the user row;
  * 2. the user row `FOR NO KEY UPDATE`, so a membership insert (`lockUserForMembership`, `FOR SHARE`)
  *    or an invite creation either commits first and is seen below, or waits for this transaction;
- * 3. the PENDING invitations it sent (revoked here, before any member row: an accept holds its
- *    invitation row while it waits for the inviter's member row, see `member-locks.ts` "Joins");
+ * 3. the PENDING invitations it sent, `FOR UPDATE` in id order (like every multi-row lock, see
+ *    `member-locks.ts`; the UPDATE alone would lock them in scan order), then revoked, before any
+ *    member row: an accept holds its invitation row while it waits for the inviter's member row
+ *    (see `member-locks.ts` "Joins");
  * 4. in one statement ordered by `("workspaceId", "userId")`: its own member rows, every Owner row
  *    of those workspaces and every member row of the workspaces it owns; the decisions use only
  *    the rows this returned.
@@ -32,6 +34,11 @@ export async function removeAllWorkspaceAccess(
     ORDER BY "id"
     FOR UPDATE`;
   await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId}::uuid FOR NO KEY UPDATE`;
+  await tx.$queryRaw`
+    SELECT 1 FROM "Invitation"
+    WHERE "invitedById" = ${userId}::uuid AND "status" = 'PENDING'
+    ORDER BY "id"
+    FOR UPDATE`;
   await tx.invitation.updateMany({
     where: { invitedById: userId, status: 'PENDING' },
     data: { status: 'REVOKED' },
