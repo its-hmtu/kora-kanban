@@ -29,6 +29,11 @@ export const moveCardSchema = z.object({
 });
 export type MoveCardInput = z.infer<typeof moveCardSchema>;
 
+/** `POST /cards/:id/move` answers this plus `boardVersion`. */
+export interface MoveCardResult {
+  position: string;
+}
+
 /**
  * A card as the board snapshot lists it. Assignees, labels, checklists, comments, attachments and
  * the blocked flag arrive in later stories; until then they are `[]`, `{done: 0, total: 0}`, `0`

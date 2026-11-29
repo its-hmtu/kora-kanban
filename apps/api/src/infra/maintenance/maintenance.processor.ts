@@ -2,6 +2,11 @@ import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import { CLOCK, type Clock } from '../../modules/auth/session.service';
+import {
+  ColumnRebalanceProcessor,
+  REBALANCE_COLUMN_JOB,
+  type RebalanceColumnJob,
+} from '../../modules/cards/rebalance.processor';
 import { expireInvitations } from '../../modules/workspaces/invitations/expire-invitations';
 import { PrismaService } from '../prisma/prisma.service';
 import type { QueueName } from '../queue/queues';
@@ -23,6 +28,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnApplicationBoo
     private readonly prisma: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
     @InjectQueue(MAINTENANCE_QUEUE) private readonly queue: Queue,
+    private readonly rebalancer: ColumnRebalanceProcessor,
   ) {
     super();
   }
@@ -39,6 +45,9 @@ export class MaintenanceProcessor extends WorkerHost implements OnApplicationBoo
     switch (job.name) {
       case EXPIRE_INVITATIONS_JOB:
         await expireInvitations(this.prisma.client, this.clock.now());
+        return;
+      case REBALANCE_COLUMN_JOB:
+        await this.rebalancer.run((job.data as RebalanceColumnJob).columnId);
         return;
       default:
         throw new Error(`Unknown maintenance job: ${job.name}`);

@@ -10,7 +10,11 @@ import {
   EXPIRE_INVITATIONS_JOB,
   MaintenanceProcessor,
 } from '../../src/infra/maintenance/maintenance.processor';
+import { rebalance } from '@kora/shared';
+import { POSITION_ORDER } from '../../src/modules/boards/board-dto';
+import { REBALANCE_COLUMN_JOB, rebalanceJobId } from '../../src/modules/cards/rebalance.processor';
 import { WorkerModule } from '../../src/worker.module';
+import { createBoard, createCard, createColumn } from '../setup/factories';
 import { closeHarness, getPrisma, resetDb } from '../setup/test-app';
 
 const sent: MailMessage[] = [];
@@ -48,6 +52,28 @@ describe('WorkerModule', () => {
     expect(await queue.getJobSchedulers()).toEqual([
       expect.objectContaining({ key: EXPIRE_INVITATIONS_JOB, pattern: '0 3 * * *' }),
     ]);
+  });
+
+  it('consumes a queued rebalance-column job end to end', async () => {
+    const prisma = await getPrisma();
+    const board = await createBoard();
+    const column = await createColumn(board.id);
+    await createCard(column.id, { position: 'a0' });
+    await createCard(column.id, { position: `a0${'0'.repeat(50)}V` });
+    const queue = moduleRef.get<Queue>(getQueueToken('maintenance'));
+    await queue.add(
+      REBALANCE_COLUMN_JOB,
+      { columnId: column.id },
+      { jobId: rebalanceJobId(column.id), removeOnComplete: true },
+    );
+    const positions = async () =>
+      (
+        await prisma.client.card.findMany({
+          where: { columnId: column.id },
+          orderBy: POSITION_ORDER,
+        })
+      ).map((c) => c.position);
+    await expect.poll(positions, { timeout: 10_000 }).toEqual(rebalance(2));
   });
 
   it('consumes a queued email end to end', async () => {

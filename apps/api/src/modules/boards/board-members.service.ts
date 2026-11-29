@@ -164,6 +164,7 @@ export class BoardMembersService {
             },
           ],
           events: [{ type: 'member.changed', payload: { userId: targetId, role: dto.role } }],
+          touched: { boards: [boardId] },
         };
       },
       { operation: 'boards.members.set', users: [targetId], beforeBoardLock },
@@ -216,6 +217,7 @@ export class BoardMembersService {
             },
           ],
           events: [{ type: 'member.changed', payload: { userId: targetId, role } }],
+          touched: { boards: [boardId] },
         };
       },
       { operation: 'boards.members.remove' },

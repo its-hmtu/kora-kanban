@@ -236,7 +236,7 @@ export class BoardsService {
           touched: { boards: [boardId] },
         };
       },
-      { operation: 'boards.archive' },
+      { operation: 'boards.archive', allowArchived: true },
     );
   }
 
@@ -264,7 +264,7 @@ export class BoardsService {
           touched: { boards: [boardId] },
         };
       },
-      { operation: 'boards.restore' },
+      { operation: 'boards.restore', allowArchived: true },
     );
   }
 

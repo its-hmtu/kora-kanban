@@ -479,6 +479,30 @@ describe('BoardTxService', () => {
     expect((await boardRow(other.id)).version).toBe(0n);
   });
 
+  it('refuses any mutation of an archived board with 409 BOARD_ARCHIVED, unless allowArchived', async () => {
+    const actor = await createUser();
+    const board = await createBoard({ archivedAt: new Date() });
+    let ran = false;
+    const fn = async () => {
+      ran = true;
+      return { result: 1, activity: [note()], events: [] };
+    };
+    const err = await tx.run(board.id, actor.id, null, fn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DomainError);
+    expect(err).toMatchObject({
+      code: ErrorCode.CONFLICT,
+      status: 409,
+      details: { reason: 'BOARD_ARCHIVED' },
+    });
+    expect(ran).toBe(false);
+    expect((await boardRow(board.id)).version).toBe(0n);
+
+    expect(await tx.run(board.id, actor.id, null, fn, { allowArchived: true })).toMatchObject({
+      boardVersion: '1',
+    });
+    expect(ran).toBe(true);
+  });
+
   it('requires an operation name with a clientMutationId', async () => {
     const actor = await createUser();
     const board = await createBoard();

@@ -1112,3 +1112,44 @@ describe('DELETE /cards/:id', () => {
     expect((await agent.delete(`${API}/cards/${card.id}`)).status).toBe(403);
   });
 });
+
+describe('an archived board', () => {
+  it('is read-only: mutations answer 409 BOARD_ARCHIVED and change nothing; restore then works', async () => {
+    const { board, admin, user, agent } = await onBoard('ADMIN');
+    const column = await createColumn(board.id);
+    const card = await createCard(column.id);
+    await admin.agent.post(`${API}/boards/${board.id}/archive`).expect(200);
+    const archived = {
+      error: {
+        code: ErrorCode.CONFLICT,
+        message: expect.any(String) as unknown,
+        details: { reason: 'BOARD_ARCHIVED' },
+      },
+    };
+
+    const attempts = [
+      () => agent.post(`${API}/boards/${board.id}/columns`).send({ name: 'X' }),
+      () => agent.post(`${API}/columns/${column.id}/cards`).send({ title: 'X' }),
+      () => agent.post(`${API}/cards/${card.id}/move`).send({ toColumnId: column.id }),
+      () =>
+        agent.put(`${API}/boards/${board.id}/members/${admin.user.id}`).send({ role: 'MEMBER' }),
+    ];
+    for (const attempt of attempts) {
+      const res = await attempt();
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body).toEqual(archived);
+    }
+    expect((await prisma.client.board.findUniqueOrThrow({ where: { id: board.id } })).version).toBe(
+      1n,
+    );
+    expect(await prisma.client.column.count({ where: { boardId: board.id } })).toBe(1);
+    expect(await prisma.client.card.count({ where: { boardId: board.id } })).toBe(1);
+
+    await agent.post(`${API}/boards/${board.id}/restore`).expect(200);
+    for (const attempt of attempts) {
+      const res = await attempt();
+      expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    }
+    expect(user.id).not.toBe(admin.user.id);
+  });
+});

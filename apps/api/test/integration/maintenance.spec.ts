@@ -6,6 +6,10 @@ import {
   MaintenanceProcessor,
 } from '../../src/infra/maintenance/maintenance.processor';
 import type { PrismaService } from '../../src/infra/prisma/prisma.service';
+import {
+  REBALANCE_COLUMN_JOB,
+  type ColumnRebalanceProcessor,
+} from '../../src/modules/cards/rebalance.processor';
 import { expireInvitations } from '../../src/modules/workspaces/invitations/expire-invitations';
 import { createUser, createWorkspace } from '../setup/factories';
 import { closeHarness, getPrisma, resetDb } from '../setup/test-app';
@@ -61,12 +65,25 @@ describe('MaintenanceProcessor', () => {
   const queue = {
     upsertJobScheduler: async (...args: unknown[]) => void scheduled.push(args),
   } as unknown as Queue;
-  const processor = () => new MaintenanceProcessor(prisma, { now: () => NOW }, queue);
+  const rebalanced: string[] = [];
+  const rebalancer = {
+    run: async (columnId: string) => void rebalanced.push(columnId),
+  } as unknown as ColumnRebalanceProcessor;
+  const processor = () => new MaintenanceProcessor(prisma, { now: () => NOW }, queue, rebalancer);
 
   it('runs the invitation expiry job with the clock time', async () => {
     const stale = await invitation('PENDING', new Date(NOW.getTime() - 1));
     await processor().process({ name: EXPIRE_INVITATIONS_JOB } as Job);
     expect(await statusOf(stale.id)).toBe('EXPIRED');
+  });
+
+  it('hands a rebalance-column job to the column rebalancer', async () => {
+    rebalanced.length = 0;
+    await processor().process({
+      name: REBALANCE_COLUMN_JOB,
+      data: { columnId: 'c-1' },
+    } as Job);
+    expect(rebalanced).toEqual(['c-1']);
   });
 
   it('fails on an unknown job name', async () => {

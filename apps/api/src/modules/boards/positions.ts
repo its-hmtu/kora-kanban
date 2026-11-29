@@ -18,9 +18,15 @@ export function neighbourIndex(rows: readonly Positioned[], id: string, field: s
   return index;
 }
 
-/** Key between `rows[index]` and `rows[index + 1]`: -1 is the front, `rows.length - 1` the end. */
+/**
+ * Key between `rows[index]` and `rows[index + 1]`: -1 is the front, `rows.length - 1` the end.
+ * Rows sharing `rows[index]`'s key (ordered among themselves by id) leave no key between them, so
+ * the key then lands after the last of them.
+ */
 export function positionAfter(rows: readonly Positioned[], index: number): string {
-  return positionBetween(rows[index]?.position ?? null, rows[index + 1]?.position ?? null);
+  const low = rows[index]?.position ?? null;
+  const next = rows.slice(index + 1).find((row) => low === null || row.position > low);
+  return positionBetween(low, next?.position ?? null);
 }
 
 /** `position`, or the end when a live row holds it (an archived row's key may have been reused). */

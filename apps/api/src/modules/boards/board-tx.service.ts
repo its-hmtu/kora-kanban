@@ -8,6 +8,9 @@ import { CLOCK, type Clock } from '../auth/session.service';
 /** Outbox topic of board-room events (dispatched to `board:{id}`, then webhooks etc.). */
 export const BOARD_EVENT_TOPIC = 'board.event';
 
+/** `details.reason` of the 409 that refuses a mutation of an archived (read-only) board. */
+export const BOARD_ARCHIVED = 'BOARD_ARCHIVED';
+
 /** One `ActivityEvent` row (immutable history). `cardId` links card history. */
 export interface ActivityInput {
   type: string;
@@ -66,6 +69,12 @@ export interface BoardTxOptions {
    * together with the actor's, in one statement ordered by id, before anything else is locked.
    */
   users?: readonly string[];
+  /**
+   * `run()` only: let the mutation through on an archived board. Archived boards are read-only:
+   * every other mutation is refused after the Board lock with 409 CONFLICT
+   * `{reason: 'BOARD_ARCHIVED'}`. Only the board's archive and restore operations set this.
+   */
+  allowArchived?: boolean;
 }
 
 export interface BoardTxResult<T> {
@@ -111,7 +120,8 @@ const TX_LIMITS = { maxWait: 10_000, timeout: 15_000 } as const;
  *    replays, so it never runs `fn` against the state the first one produced.
  * 2. The actor's User row (and `options.users`) `FOR KEY SHARE`, in id order, for every
  *    mutation with an actor; then `beforeBoardLock`; then the Board row `FOR UPDATE` (global lock
- *    order in `member-locks.ts`), so mutations of one board run one at a time.
+ *    order in `member-locks.ts`), so mutations of one board run one at a time. An archived board
+ *    is read-only: 409 `{reason: 'BOARD_ARCHIVED'}` unless `allowArchived`.
  * 3. `fn(tx)` makes the change and describes it.
  * 4. `version = version + 1`, then the `ActivityEvent`s and the `OutboxEvent`s (topic
  *    `board.event`, payload = envelope) are written with that version, `updatedById` is set on
@@ -136,9 +146,12 @@ export class BoardTxService {
   ): Promise<BoardTxResult<T>> {
     return this.execute(boardId, actorId, clientMutationId, options, async (tx) => {
       await options.beforeBoardLock?.(tx);
-      const locked = await tx.$queryRaw<unknown[]>`
-        SELECT 1 FROM "Board" WHERE "id" = ${boardId}::uuid FOR UPDATE`;
-      if (locked.length === 0) throw new DomainError(ErrorCode.NOT_FOUND, 404);
+      const [locked] = await tx.$queryRaw<{ archivedAt: Date | null }[]>`
+        SELECT "archivedAt" FROM "Board" WHERE "id" = ${boardId}::uuid FOR UPDATE`;
+      if (!locked) throw new DomainError(ErrorCode.NOT_FOUND, 404);
+      if (locked.archivedAt && !options.allowArchived) {
+        throw new DomainError(ErrorCode.CONFLICT, 409, { reason: BOARD_ARCHIVED });
+      }
       return { boardId, ...(await fn(tx)) };
     });
   }

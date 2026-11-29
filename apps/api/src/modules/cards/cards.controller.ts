@@ -1,10 +1,13 @@
 import { Controller, Delete, Get, Param, Patch, Post, Res } from '@nestjs/common';
 import {
   createCardSchema,
+  moveCardSchema,
   updateCardSchema,
   type CardDetail,
   type CardSummary,
   type CreateCardInput,
+  type MoveCardInput,
+  type MoveCardResult,
   type UpdateCardInput,
   type WithBoardVersion,
 } from '@kora/shared';
@@ -15,15 +18,19 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { ZodBody } from '../../common/pipes/zod-validation.pipe';
 import type { AuthUser } from '../auth/auth.types';
 import { respond } from '../boards/board-dto';
+import { CardMoveService } from './card-move.service';
 import { CardsService } from './cards.service';
 
 const COLUMN = { resource: 'column', param: 'cid' } as const;
 const CARD = { resource: 'card', param: 'id' } as const;
 
-/** contracts/rest-api.md "Cards & details" (core): create, read, rename, archive, delete. */
+/** contracts/rest-api.md "Cards & details" (core): create, read, rename, move, archive, delete. */
 @Controller()
 export class CardsController {
-  constructor(private readonly cards: CardsService) {}
+  constructor(
+    private readonly cards: CardsService,
+    private readonly moves: CardMoveService,
+  ) {}
 
   @RequirePermission('board.cards.write', COLUMN)
   @Post('columns/:cid/cards')
@@ -53,6 +60,19 @@ export class CardsController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<WithBoardVersion<CardDetail>> {
     return respond(res, await this.cards.update(id, user.id, cmid, body));
+  }
+
+  /** 200 `{position, boardVersion}`. */
+  @RequirePermission('board.cards.write', CARD)
+  @Post('cards/:id/move')
+  async move(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthUser,
+    @ClientMutationId() cmid: string | null,
+    @ZodBody(moveCardSchema) body: MoveCardInput,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<WithBoardVersion<MoveCardResult>> {
+    return respond(res, await this.moves.move(id, user.id, cmid, body));
   }
 
   @RequirePermission('board.cards.archive', CARD)

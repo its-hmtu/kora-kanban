@@ -8,6 +8,8 @@ import { MaintenanceProcessor } from './infra/maintenance/maintenance.processor'
 import { PrismaModule } from './infra/prisma/prisma.module';
 import { QueueModule } from './infra/queue/queue.module';
 import { CLOCK, systemClock } from './modules/auth/session.service';
+import { BoardTxService } from './modules/boards/board-tx.service';
+import { ColumnRebalanceProcessor } from './modules/cards/rebalance.processor';
 
 /**
  * Root module of the background worker process (no HTTP). Queue processors are registered here and
@@ -26,6 +28,8 @@ import { CLOCK, systemClock } from './modules/auth/session.service';
   providers: [
     ...mailWorkerProviders,
     { provide: CLOCK, useValue: systemClock },
+    BoardTxService,
+    ColumnRebalanceProcessor,
     MaintenanceProcessor,
   ],
 })
