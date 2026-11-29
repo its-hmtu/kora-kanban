@@ -70,7 +70,7 @@ export async function assertSessionActive(
  * (`FOR UPDATE`) and the OAuth takeover (`FOR NO KEY UPDATE`, which also deletes the sessions)
  * lock that row first, so either the insert waits and then sees the change, or the other side
  * waits and then sees (and locks) the new membership. Returns the user's (committed) email and
- * verification time.
+ * verification time. Invite creation uses it too, for the inviter (see `InvitationsService.create`).
  */
 export async function lockUserForMembership(
   tx: Prisma.TransactionClient,

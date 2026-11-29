@@ -19,6 +19,7 @@ import {
   WORKSPACE_ACCESS_CHANGED_EVENT,
   WorkspaceAccessChangedEvent,
 } from '../workspaces/workspace-access-changed.event';
+import { assertSessionActive } from '../workspaces/member-locks';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 
 const ME_SELECT = {
@@ -138,12 +139,16 @@ export class UsersService {
    * `WorkspacesService.lockSoleOwnedWorkspaces`) in the same transaction as the scrub, so a
    * concurrent Owner removal or downgrade (or a co-Owner deleting their account) cannot leave a
    * workspace without an Owner.
+   *
+   * A session revoked while this waited for the user row (OAuth takeover of the account, which
+   * holds that row) → 401: the account now belongs to someone else.
    */
-  async deleteMe(userId: string, res: Response): Promise<void> {
+  async deleteMe(userId: string, sessionId: string, res: Response): Promise<void> {
     const left = await this.prisma.client.$transaction(async (tx) => {
       // The user row first: every path that inserts a membership holds it FOR SHARE, so one
       // committed meanwhile is visible to the member locks below (see `lockUserForMembership`).
       await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE`;
+      await assertSessionActive(tx, sessionId);
       const soleOwned = await this.workspaces.lockSoleOwnedWorkspaces(tx, userId);
       if (soleOwned.length) {
         throw new DomainError(ErrorCode.LAST_OWNER, 409, { workspaces: soleOwned });

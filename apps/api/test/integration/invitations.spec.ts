@@ -610,3 +610,37 @@ describe('POST /invitations/:token/accept (races)', () => {
     expect(await prisma.client.workspaceMember.count({ where: { userId: user.id } })).toBe(0);
   });
 });
+
+describe('POST /workspaces/:wid/invitations (races)', () => {
+  it('does not deadlock with the inviter deleting their account at the same time', async () => {
+    const { inviter, ws, agent } = await inviterSetup('ADMIN');
+    await addMember(ws.id, (await createUser()).id, 'OWNER');
+    const email = 'race@example.com';
+
+    let invited: Promise<request.Response> | undefined;
+    let deleted: Promise<request.Response> | undefined;
+    await prisma.client.$transaction(
+      async (tx) => {
+        // Parks the invite on its per-address lock, after it has taken its row locks...
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`invite:${ws.id}:${email}`}, 0))`;
+        invited = agent
+          .post(`${API}/workspaces/${ws.id}/invitations`)
+          .send({ email, role: 'MEMBER' })
+          .then((r) => r);
+        await waitForLockWaiter(1, '%pg_advisory_xact_lock%');
+        // ...while DELETE /me starts and blocks on one of them.
+        deleted = agent.delete(`${API}/me`).then((r) => r);
+        await waitForLockWaiter(2, '%');
+      },
+      { timeout: 15_000 },
+    );
+
+    // The invite finishes first, then the account deletion; neither is aborted by a deadlock.
+    expect((await invited!).status).toBe(201);
+    expect((await deleted!).status).toBe(204);
+    expect(
+      (await prisma.client.user.findUniqueOrThrow({ where: { id: inviter.id } })).deletedAt,
+    ).toBeInstanceOf(Date);
+  });
+});

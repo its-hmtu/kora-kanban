@@ -743,6 +743,8 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
   async function duringTakeover(
     squatter: { id: string; email: string },
     squatterRequest: () => Promise<Response>,
+    /** The lock wait the in-flight request ends up in. */
+    waitPattern = '%FOR SHARE%',
   ): Promise<{ takeover: Response; inFlight: Response }> {
     let takeover: Promise<{ res: Response }> | undefined;
     let inFlight: Promise<Response> | undefined;
@@ -752,7 +754,7 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
         takeover = signInWith('google', profile({ email: squatter.email }));
         await waitForLockWaiter(1, '%DELETE FROM "Session"%');
         inFlight = squatterRequest();
-        await waitForLockWaiter(1, '%FOR SHARE%');
+        await waitForLockWaiter(1, waitPattern);
       },
       { timeout: 15_000 },
     );
@@ -819,6 +821,23 @@ describe("GET /auth/oauth/:provider/callback — takeover clears the squatter's 
     expect(inFlight.status).toBe(401);
     expect(await prisma.client.workspaceMember.count({ where: { userId: squatter.id } })).toBe(0);
     expect(await prisma.client.workspace.count({ where: { name: 'Late' } })).toBe(0);
+  });
+
+  it("a squatter DELETE /me in flight during the takeover does not delete the victim's account", async () => {
+    const { squatter, squatterAgent } = await squatterSetup();
+
+    const { takeover, inFlight } = await duringTakeover(
+      squatter,
+      () => squatterAgent.delete(`${API}/me`).then((r) => r),
+      '%FROM "User"%FOR UPDATE%',
+    );
+
+    expect(takeover.headers.location).toBe(`${appUrl}/`);
+    expect(inFlight.status).toBe(401);
+    const user = await prisma.client.user.findUniqueOrThrow({ where: { id: squatter.id } });
+    expect(user.deletedAt).toBeNull();
+    expect(user.email).toBe(squatter.email);
+    expect(await prisma.client.oAuthAccount.count({ where: { userId: squatter.id } })).toBe(1);
   });
 
   it('a squatter DELETE /me committing mid-takeover makes the login start a fresh account', async () => {

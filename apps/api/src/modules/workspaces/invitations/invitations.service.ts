@@ -18,7 +18,7 @@ import { CryptoService } from '../../../infra/crypto/crypto.service';
 import { MailService } from '../../../infra/mail/mail.service';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { CLOCK, type Clock } from '../../auth/session.service';
-import { assertSessionActive, lockUserForMembership } from '../member-locks';
+import { lockUserForMembership } from '../member-locks';
 
 /** An invitation is valid for 7 days (data-model.md "Invitation"). */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -74,11 +74,14 @@ export class InvitationsService {
    * existing member → 409 CONFLICT; a pending invite for the same address is revoked and replaced,
    * and the invitation email is enqueued after commit. `url` is the only copy of the token.
    *
-   * The inviter's access is decided inside the transaction, from locked rows: the workspace row
-   * `FOR KEY SHARE` (the same order as `accept`), then the inviter's own member row `FOR SHARE`
-   * (gone → 404, role without the permission → 403), then the request's session must still exist
-   * (401). A member removal or role change (`FOR UPDATE` on that row), workspace deletion or OAuth
-   * takeover either waits for this invite (and then sees it) or makes this request fail.
+   * The inviter's access is decided inside the transaction, from locked rows, in the order
+   * Workspace → User → member (as `accept` and the OAuth takeover): the workspace row
+   * `FOR KEY SHARE`, the inviter's user row `FOR SHARE` (`lockUserForMembership`: a deleted
+   * account or revoked session → 401; taken before the member row, as `DELETE /me` does, so the
+   * invitation insert's foreign-key lock on it cannot deadlock with an account deletion), then the
+   * inviter's own member row `FOR SHARE` (gone → 404, role without the permission → 403). A member
+   * removal or role change, workspace deletion, account deletion or OAuth takeover either waits
+   * for this invite (and then sees it) or makes this request fail.
    */
   async create(
     workspaceId: string,
@@ -92,6 +95,7 @@ export class InvitationsService {
       const [ws] = await tx.$queryRaw<unknown[]>`
         SELECT 1 FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR KEY SHARE`;
       if (!ws) throw notFound();
+      await lockUserForMembership(tx, inviterId, sessionId);
       const [inviter] = await tx.$queryRaw<{ role: WorkspaceRole }[]>`
         SELECT "role"::text AS "role" FROM "WorkspaceMember"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${inviterId}::uuid
@@ -103,7 +107,6 @@ export class InvitationsService {
       ) {
         throw new DomainError(ErrorCode.FORBIDDEN, 403);
       }
-      await assertSessionActive(tx, sessionId);
       if (email !== undefined) {
         // Serializes invites for one address, so "revoke and replace" leaves one pending invite.
         await tx.$executeRaw`

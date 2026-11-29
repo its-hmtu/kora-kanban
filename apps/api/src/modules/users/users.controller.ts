@@ -6,10 +6,10 @@ import {
   type UpdateMeInput,
 } from '@kora/shared';
 import type { Request, Response } from 'express';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentSession, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ZodBody } from '../../common/pipes/zod-validation.pipe';
 import { AuthThrottle } from '../../infra/throttler/use-throttler.decorator';
-import type { AuthUser } from '../auth/auth.types';
+import type { AuthUser, SessionInfo } from '../auth/auth.types';
 import { UsersService, type MeResponse } from './users.service';
 
 /** The signed-in user's account (contracts/rest-api.md "Auth & account", `/me` rows). */
@@ -47,8 +47,9 @@ export class UsersController {
   @HttpCode(204)
   async deleteMe(
     @CurrentUser() user: AuthUser,
+    @CurrentSession() session: SessionInfo,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    await this.users.deleteMe(user.id, res);
+    await this.users.deleteMe(user.id, session.id, res);
   }
 }
