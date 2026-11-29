@@ -14,7 +14,18 @@ import type { Prisma } from '../../generated/prisma/client';
  * Global order. Every transaction takes the rows it needs in this order (skipping what it does
  * not need), so no two of them wait for each other in a cycle:
  *
- *   Workspace → Invitation → User → WorkspaceMember
+ *   Workspace → Invitation → User → WorkspaceMember → Board → Column / Card rows
+ *
+ * Board mutations (`BoardTxService` in `modules/boards/board-tx.service.ts`) lock their Board row
+ * `FOR UPDATE` first, before `fn` touches any Column, Card or other board-owned row, so the
+ * mutations of one board run one at a time; creating a board inserts the row (its FK takes the
+ * Workspace `FOR KEY SHARE`, Workspace before Board). A workspace or board delete reaches the
+ * board-owned rows only through the cascade, after the Board row. A board mutation takes no
+ * explicit lock on Workspace, Invitation, User or WorkspaceMember rows; its inserts only take
+ * `FOR KEY SHARE` on User rows through foreign keys (actorId, createdById, ...), which only a User
+ * `FOR UPDATE` (`DELETE /me`) blocks. So a transaction holding a User row `FOR UPDATE` must never
+ * wait for a Board row lock (BoardMember cleanup on account deletion: delete the rows without
+ * locking their Board).
  *
  * Within a table, a statement that locks several rows takes them in key order, in a single
  * statement `ORDER BY` the key and `FOR UPDATE`/`FOR SHARE`: workspaces and invitations by

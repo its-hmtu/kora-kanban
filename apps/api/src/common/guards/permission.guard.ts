@@ -52,7 +52,7 @@ export class PermissionGuard implements CanActivate {
     // Ids are uuids; anything else cannot name a resource.
     if (!uuid.safeParse(id).success) throw new DomainError(ErrorCode.NOT_FOUND, 404);
 
-    const access = await this.registry.resolve(requirement.resource, id, req.user.id);
+    const access = await this.registry.resolve(requirement.resource, id, req.user.id, req);
     if (!access) throw new DomainError(ErrorCode.NOT_FOUND, 404);
     if (!allows(access, requirement.permission)) throw new DomainError(ErrorCode.FORBIDDEN, 403);
     return true;

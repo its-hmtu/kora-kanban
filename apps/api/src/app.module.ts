@@ -17,6 +17,7 @@ import { QueueModule } from './infra/queue/queue.module';
 import { RedisModule } from './infra/redis/redis.module';
 import { KoraThrottlerModule } from './infra/throttler/throttler.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BoardsModule } from './modules/boards/boards.module';
 import { HealthModule } from './modules/health/health.module';
 import { TestResetModule } from './modules/health/test-reset.module';
 import { UsersModule } from './modules/users/users.module';
@@ -55,6 +56,7 @@ const TEST_ONLY_MODULES = process.env.NODE_ENV === 'test' ? [TestResetModule] : 
     HealthModule,
     UsersModule,
     WorkspacesModule,
+    BoardsModule,
     ...TEST_ONLY_MODULES,
   ],
   providers: [

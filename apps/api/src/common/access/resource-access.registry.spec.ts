@@ -19,6 +19,20 @@ describe('ResourceAccessRegistry', () => {
     });
   });
 
+  it('passes the caller scope (the request) through to the resolver', async () => {
+    const registry = new ResourceAccessRegistry();
+    const seen: unknown[] = [];
+    registry.register('label', (_id, _userId, scope) => {
+      seen.push(scope);
+      return null;
+    });
+    const scope = {};
+    await registry.resolve('label', 'l', 'u', scope);
+    await registry.resolve('label', 'l', 'u');
+    expect(seen).toEqual([scope, undefined]);
+    expect(seen[0]).toBe(scope);
+  });
+
   it('refuses a second resolver for the same resource type (no silent override)', () => {
     const registry = new ResourceAccessRegistry();
     registry.register('card', () => null);
