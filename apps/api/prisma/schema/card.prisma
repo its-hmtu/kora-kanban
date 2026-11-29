@@ -19,6 +19,10 @@ model Card {
   /// null only when in the backlog (P4).
   columnId        String?      @db.Uuid
   /// Fractional-index key (research B5).
+  // Stored with COLLATE "C" (binary, code-unit order) by migration
+  // 20261129120000_position_binary_collation: Prisma cannot model column collation, so this
+  // schema does not show it. Keep it when changing this field (a regenerated migration would
+  // drop it), and order by position in SQL only through that collation.
   position        String
   title           String
   /// ProseMirror JSON (research B8).

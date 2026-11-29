@@ -191,6 +191,7 @@ test.describe('board drag and drop', () => {
 
     const settled = moveSettled(page);
     await page.keyboard.press('Space');
+    await expect(page.getByText('Picked up card Card 29.')).toBeAttached();
     await page.keyboard.press('ArrowUp');
     await expect(page.getByText('Card Card 29 is over card Card 28 in To Do.')).toBeAttached();
     await page.keyboard.press('Space');

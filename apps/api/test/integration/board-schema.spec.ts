@@ -185,6 +185,22 @@ describe('board, column, label and card tables (T079-T081)', () => {
     expect(cards.map((c) => c.position)).toEqual(sorted);
   });
 
+  it('stores Card.position and Column.position with the binary "C" collation (invisible to Prisma)', async () => {
+    const rows = await prisma.client.$queryRaw<
+      { table_name: string; column_name: string; collation_name: string | null }[]
+    >`
+      SELECT table_name, column_name, collation_name FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND (table_name, column_name) IN (('Card', 'position'), ('Column', 'position'), ('Column', 'name'))
+      ORDER BY table_name, column_name`;
+    expect(rows).toEqual([
+      { table_name: 'Card', column_name: 'position', collation_name: 'C' },
+      // Other text columns keep the database default (no explicit collation).
+      { table_name: 'Column', column_name: 'name', collation_name: null },
+      { table_name: 'Column', column_name: 'position', collation_name: 'C' },
+    ]);
+  });
+
   it('refuses to delete a column that still has cards (columns are archived, not deleted)', async () => {
     const column = await createColumn((await createBoard()).id);
     await createCard(column.id);

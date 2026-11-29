@@ -89,6 +89,10 @@ model Column {
   boardId      String         @db.Uuid
   name         String
   /// Fractional-index key (research B5).
+  // Stored with COLLATE "C" (binary, code-unit order) by migration
+  // 20261129120000_position_binary_collation: Prisma cannot model column collation, so this
+  // schema does not show it. Keep it when changing this field (a regenerated migration would
+  // drop it), and order by position in SQL only through that collation.
   position     String
   category     ColumnCategory
   createdById  String         @db.Uuid
