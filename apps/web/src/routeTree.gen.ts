@@ -18,6 +18,9 @@ import { Route as AuthRegisterRouteImport } from './routes/_auth/register'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
 import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
+import { Route as AppWWorkspaceSlugRouteImport } from './routes/_app/w/$workspaceSlug'
+import { Route as AppWWorkspaceSlugIndexRouteImport } from './routes/_app/w/$workspaceSlug/index'
+import { Route as AppWWorkspaceSlugSettingsIndexRouteImport } from './routes/_app/w/$workspaceSlug/settings/index'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -62,6 +65,22 @@ const AppSettingsProfileRoute = AppSettingsProfileRouteImport.update({
   path: '/settings/profile',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWWorkspaceSlugRoute = AppWWorkspaceSlugRouteImport.update({
+  id: '/w/$workspaceSlug',
+  path: '/w/$workspaceSlug',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppWWorkspaceSlugIndexRoute = AppWWorkspaceSlugIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppWWorkspaceSlugRoute,
+} as any)
+const AppWWorkspaceSlugSettingsIndexRoute =
+  AppWWorkspaceSlugSettingsIndexRouteImport.update({
+    id: '/settings/',
+    path: '/settings/',
+    getParentRoute: () => AppWWorkspaceSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -71,6 +90,9 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof AuthResetPasswordRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/settings/profile': typeof AppSettingsProfileRoute
+  '/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
+  '/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
+  '/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
@@ -80,6 +102,8 @@ export interface FileRoutesByTo {
   '/reset-password': typeof AuthResetPasswordRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/settings/profile': typeof AppSettingsProfileRoute
+  '/w/$workspaceSlug': typeof AppWWorkspaceSlugIndexRoute
+  '/w/$workspaceSlug/settings': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -92,6 +116,9 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/_app/': typeof AppIndexRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
+  '/_app/w/$workspaceSlug': typeof AppWWorkspaceSlugRouteWithChildren
+  '/_app/w/$workspaceSlug/': typeof AppWWorkspaceSlugIndexRoute
+  '/_app/w/$workspaceSlug/settings/': typeof AppWWorkspaceSlugSettingsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -103,6 +130,9 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/verify-email'
     | '/settings/profile'
+    | '/w/$workspaceSlug'
+    | '/w/$workspaceSlug/'
+    | '/w/$workspaceSlug/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -112,6 +142,8 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/verify-email'
     | '/settings/profile'
+    | '/w/$workspaceSlug'
+    | '/w/$workspaceSlug/settings'
   id:
     | '__root__'
     | '/_app'
@@ -123,6 +155,9 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/_app/'
     | '/_app/settings/profile'
+    | '/_app/w/$workspaceSlug'
+    | '/_app/w/$workspaceSlug/'
+    | '/_app/w/$workspaceSlug/settings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -195,17 +230,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsProfileRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/w/$workspaceSlug': {
+      id: '/_app/w/$workspaceSlug'
+      path: '/w/$workspaceSlug'
+      fullPath: '/w/$workspaceSlug'
+      preLoaderRoute: typeof AppWWorkspaceSlugRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/w/$workspaceSlug/': {
+      id: '/_app/w/$workspaceSlug/'
+      path: '/'
+      fullPath: '/w/$workspaceSlug/'
+      preLoaderRoute: typeof AppWWorkspaceSlugIndexRouteImport
+      parentRoute: typeof AppWWorkspaceSlugRoute
+    }
+    '/_app/w/$workspaceSlug/settings/': {
+      id: '/_app/w/$workspaceSlug/settings/'
+      path: '/settings'
+      fullPath: '/w/$workspaceSlug/settings/'
+      preLoaderRoute: typeof AppWWorkspaceSlugSettingsIndexRouteImport
+      parentRoute: typeof AppWWorkspaceSlugRoute
+    }
   }
 }
+
+interface AppWWorkspaceSlugRouteChildren {
+  AppWWorkspaceSlugIndexRoute: typeof AppWWorkspaceSlugIndexRoute
+  AppWWorkspaceSlugSettingsIndexRoute: typeof AppWWorkspaceSlugSettingsIndexRoute
+}
+
+const AppWWorkspaceSlugRouteChildren: AppWWorkspaceSlugRouteChildren = {
+  AppWWorkspaceSlugIndexRoute: AppWWorkspaceSlugIndexRoute,
+  AppWWorkspaceSlugSettingsIndexRoute: AppWWorkspaceSlugSettingsIndexRoute,
+}
+
+const AppWWorkspaceSlugRouteWithChildren =
+  AppWWorkspaceSlugRoute._addFileChildren(AppWWorkspaceSlugRouteChildren)
 
 interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
+  AppWWorkspaceSlugRoute: typeof AppWWorkspaceSlugRouteWithChildren
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppSettingsProfileRoute: AppSettingsProfileRoute,
+  AppWWorkspaceSlugRoute: AppWWorkspaceSlugRouteWithChildren,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

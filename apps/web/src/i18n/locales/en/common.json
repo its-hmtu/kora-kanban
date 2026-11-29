@@ -3,7 +3,6 @@
     "name": "Kora"
   },
   "shell": {
-    "sidebarPlaceholder": "Workspaces and boards will appear here.",
     "verifyBanner": {
       "message": "Please verify your email",
       "resend": "Resend",

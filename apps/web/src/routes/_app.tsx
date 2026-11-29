@@ -1,8 +1,16 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate } from '@tanstack/react-router';
+import {
+  createFileRoute,
+  Link,
+  Outlet,
+  redirect,
+  useNavigate,
+  useParams,
+} from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useLogout, useMe } from '@/features/auth/api';
 import { VerifyEmailBanner } from '@/features/auth/components/verify-email-banner';
+import { WorkspaceSwitcher } from '@/features/workspaces/workspace-switcher';
 import { ApiError } from '@/lib/api-client';
 import { fetchMe, meQueryKey } from '@/lib/me';
 import { queryClient } from '@/lib/query-client';
@@ -34,6 +42,7 @@ function AppLayout() {
   const { me: initial } = Route.useRouteContext();
   // Live profile, so the header follows an edit; the route context is the first-load snapshot.
   const me = useMe().data ?? initial;
+  const { workspaceSlug } = useParams({ strict: false });
   return (
     <div className="flex min-h-screen flex-col">
       <header
@@ -55,7 +64,7 @@ function AppLayout() {
       <VerifyEmailBanner />
       <div className="flex flex-1">
         <aside data-testid="sidebar" className="text-muted-foreground w-60 border-r p-4 text-sm">
-          {t('shell.sidebarPlaceholder')}
+          <WorkspaceSwitcher me={me} currentSlug={workspaceSlug} />
         </aside>
         <main className="flex-1 p-4">
           <Outlet />

@@ -65,9 +65,7 @@ describe('_app route guard', () => {
 
     expect(await screen.findByTestId('top-bar')).toHaveTextContent('Kora');
     expect(screen.getByTestId('top-bar')).toHaveTextContent('Ada Lovelace');
-    expect(screen.getByTestId('sidebar')).toHaveTextContent(
-      'Workspaces and boards will appear here.',
-    );
+    expect(screen.getByTestId('sidebar')).toHaveTextContent('Create workspace');
     expect(screen.getByTestId('index-page')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/');
     expect(fetchMock).toHaveBeenCalledWith(

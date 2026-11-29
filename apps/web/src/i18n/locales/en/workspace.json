@@ -1,1 +1,54 @@
-{}
+{
+  "switcher": {
+    "label": "Workspaces",
+    "current": "Current workspace",
+    "none": "No workspace selected",
+    "create": "Create workspace"
+  },
+  "create": {
+    "title": "Create workspace",
+    "description": "A workspace holds your boards and the people who work on them.",
+    "name": "Workspace name",
+    "submit": "Create",
+    "submitting": "Creating...",
+    "cancel": "Cancel"
+  },
+  "empty": {
+    "title": "You have no workspaces yet",
+    "description": "Create a workspace to start organizing your boards."
+  },
+  "home": {
+    "boardsPlaceholder": "Boards will appear here.",
+    "settings": "Workspace settings"
+  },
+  "notFound": {
+    "title": "Workspace not found",
+    "description": "This workspace does not exist, or you are not a member of it."
+  },
+  "settings": {
+    "title": "Workspace settings",
+    "general": "General",
+    "name": "Workspace name",
+    "save": "Save changes",
+    "saving": "Saving...",
+    "saved": "Workspace renamed.",
+    "readOnly": "Only an Owner or Admin can rename this workspace.",
+    "delete": {
+      "title": "Delete workspace",
+      "description": "Deleting this workspace permanently removes its boards and cards. This cannot be undone.",
+      "button": "Delete workspace",
+      "dialogTitle": "Delete {{name}}?",
+      "confirmLabel": "Type the workspace name to confirm",
+      "confirm": "Delete permanently",
+      "working": "Deleting...",
+      "cancel": "Cancel",
+      "mismatch": "The name does not match."
+    }
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "throttled": "Too many attempts. Please wait a moment and try again.",
+    "required": "Enter a name.",
+    "tooLong": "That name is too long."
+  }
+}
