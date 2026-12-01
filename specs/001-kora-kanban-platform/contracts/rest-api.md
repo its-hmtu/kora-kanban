@@ -81,8 +81,8 @@ Legend: **[P1]** MVP … **[P4]** later. `🔓` = no auth required.
 | GET/POST | `/workspaces/:wid/boards` | List accessible / create `{name, visibility, template?: "default"\|"blank"}` | 020 |
 | GET | `/boards/:bid` | Full board snapshot: board, columns, labels, members, cards (summary), `boardVersion` | 020 |
 | PATCH | `/boards/:bid` | Name, visibility, settings (aging, swimlanes, estimate unit, background, mode) | 013, 063 |
-| POST | `/boards/:bid/archive` · `/restore` | Archive or restore | 020 |
-| DELETE | `/boards/:bid` | Permanent delete (requires `{confirm: board name}`) | 020 |
+| POST | `/boards/:bid/archive` · `/restore` | Archive or restore. An archived board is read-only: every other board, column, card and board-member mutation answers `409` with `details.reason = "BOARD_ARCHIVED"` until it is restored | 020 |
+| DELETE | `/boards/:bid` | Permanent delete (requires `{confirm: board name}`); no ActivityEvent (the board's history is deleted with it); ignores `X-Client-Mutation-Id` — a retried delete answers 404, which clients treat as success | 020 |
 | GET/PUT/DELETE | `/boards/:bid/members[/:uid]` | Board roles | 014 |
 | GET | `/boards/:bid/archive-items` | Archived columns and cards | 025 |
 | POST | `/boards/:bid/columns` | `{name, afterColumnId?}` | 021 |
@@ -99,7 +99,7 @@ Legend: **[P1]** MVP … **[P4]** later. `🔓` = no auth required.
 | PATCH | `/cards/:id` | Changed fields only, plus `baseVersion`; response includes `overwritten: [fields]` | 030, 042 |
 | POST | `/cards/:id/move` | `{toColumnId, afterCardId?, beforeCardId?, toSwimlaneId?}` → `{position, boardVersion, wipExceeded}` | 023, 024, 060 |
 | POST | `/cards/:id/archive` · `/restore` | Archive or restore | 022 |
-| DELETE | `/cards/:id` | Permanent delete (only if archived) | 022 |
+| DELETE | `/cards/:id` | Permanent delete (only if archived); a replayed delete answers 404, which clients treat as success | 022 |
 | PUT/DELETE | `/cards/:id/assignees/:uid` | Assign or unassign | 030 |
 | PUT/DELETE | `/cards/:id/labels/:lid` | Add or remove a label | 030 |
 | PUT/DELETE | `/cards/:id/watch` | Watch or unwatch | 036 |

@@ -50,12 +50,13 @@ Every board event has this envelope:
 
 | `type` | Payload | Phase |
 |---|---|---|
-| `board.updated` | changed board fields | P1 |
+| `board.updated` | changed board fields (a board restore is sent as `board.updated {archivedAt: null}`) | P1 |
 | `board.archived` / `board.deleted` | `{}` (clients close the board) | P1 |
-| `column.created` / `column.updated` / `column.archived` / `column.restored` | column summary | P1 |
+| `column.created` / `column.updated` / `column.archived` / `column.restored` | column summary (a column reorder is sent as `column.updated`; its ActivityEvent type is `column.moved`) | P1 |
+| `column.rebalanced` | `{columnId, positions: [{cardId, position}]}` — new position keys after a server rebalance. May include archived cards; clients ignore unknown `cardId`s | P1 |
 | `card.created` | card summary | P1 |
 | `card.updated` | `{cardId, fields: {…changed}}` | P1 |
-| `card.moved` | `{cardId, fromColumnId, toColumnId, position, swimlaneId?, sprintId?}` | P1 |
+| `card.moved` | `{cardId, fromColumnId, toColumnId, position, completedAt, swimlaneId?, sprintId?}` (`completedAt` is set on entering a DONE column, null otherwise) | P1 |
 | `card.archived` / `card.restored` / `card.deleted` | `{cardId}` | P1 |
 | `card.assignees.changed` / `card.labels.changed` | `{cardId, ids: []}` | P1 |
 | `checklist.changed` | `{cardId, checklistId, progress: {done, total}}` | P1 |
@@ -80,6 +81,8 @@ Every board event has this envelope:
 | `job.finished` | `{jobId, kind, status}` | P4 |
 
 ## Guarantees
+
+- `board.created` emits no board-room event (no one is in the room yet); other workspace members see a new board on their next board-list fetch.
 
 - **Delivery:** at least once. Events come from the transactional outbox, and clients drop any
   event with a `boardVersion` at or below the one they've already applied.

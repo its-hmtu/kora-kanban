@@ -44,6 +44,12 @@ Each phase MUST be shippable on its own; later phases build on earlier ones.
 - Q: In what form should the API send `boardVersion` (over WebSocket and REST)? → A: As a decimal string everywhere (e.g. `"1042"`), since it is a bigint; applied in contracts/realtime-events.md and contracts/rest-api.md.
 - Q: Which error code does the API return for unexpected server errors (500 or unmapped status)? → A: `INTERNAL`, with a generic localized message and no internal details; added to the `ErrorCode` list (T014) and contracts/rest-api.md.
 
+### Session 2026-12-01
+
+- Q: Can an archived board still be edited? → A: No. An archived board is read-only (columns, cards, board members) until it is restored; the API answers 409 `BOARD_ARCHIVED`. Applied in contracts/rest-api.md.
+- Q: Does permanently deleting a board or card leave a history entry, and what does a retried delete return? → A: Deleting a board removes its history with it (no ActivityEvent); a card delete keeps a `card.deleted` entry that carries the card's number and title. A retried delete answers 404, which clients treat as success. Applied in contracts/rest-api.md.
+- Q: Which real-time events cover column reorders, board restores and position rebalancing? → A: A reorder is `column.updated`, a restore is `board.updated {archivedAt: null}`, a server rebalance is the new `column.rebalanced {columnId, positions}`, and `card.moved` also carries `completedAt`. Applied in contracts/realtime-events.md.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Account & Sign-in (Priority: P1 · MVP)
